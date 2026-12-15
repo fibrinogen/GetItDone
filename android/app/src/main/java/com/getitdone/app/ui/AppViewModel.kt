@@ -1,0 +1,578 @@
+package com.getitdone.app.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.getitdone.app.data.ApiClient
+import com.getitdone.app.data.ApiException
+import com.getitdone.app.data.Attachment
+import com.getitdone.app.data.Category
+import com.getitdone.app.data.Item
+import com.getitdone.app.data.ItemKind
+import com.getitdone.app.data.ItemScope
+import com.getitdone.app.data.ItemSort
+import com.getitdone.app.data.LocalDb
+import com.getitdone.app.data.NetworkMonitor
+import com.getitdone.app.data.Priority
+import com.getitdone.app.data.SessionStore
+import com.getitdone.app.data.ShareImportPayload
+import com.getitdone.app.data.SyncEngine
+import com.getitdone.app.data.SyncResult
+import com.getitdone.app.data.UserAccount
+import com.getitdone.app.data.UserSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+enum class AppTab {
+    TODOS,
+    NOTES,
+    CATEGORIES,
+    ADMIN,
+}
+
+data class AppUiState(
+    val initializing: Boolean = true,
+    val loggedIn: Boolean = false,
+    val isOnline: Boolean = true,
+    val isSyncing: Boolean = false,
+    val pendingCount: Int = 0,
+    val serverUrl: String = "http://10.0.2.2:8080",
+    val token: String = "",
+    val lastUsername: String = "",
+    val currentUser: UserAccount? = null,
+    val activeTab: AppTab = AppTab.TODOS,
+    val items: List<Item> = emptyList(),
+    val categories: List<Category> = emptyList(),
+    val users: List<UserSummary> = emptyList(),
+    val adminUsers: List<UserAccount> = emptyList(),
+    val filterScope: ItemScope = ItemScope.ALL,
+    val filterCategoryId: Int? = null,
+    val filterPriority: Priority? = null,
+    val filterSort: ItemSort = ItemSort.PRIORITY,
+    val filterQuery: String = "",
+    val showDone: Boolean = true,
+    val loading: Boolean = false,
+    val errorMessage: String? = null,
+    val toastMessage: String? = null,
+    val pendingShare: ShareImportPayload? = null,
+)
+
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = SessionStore(application.applicationContext)
+    private val api = ApiClient()
+    private val localDb = LocalDb(application.applicationContext)
+    private val syncEngine = SyncEngine(api, localDb)
+    private val networkMonitor = NetworkMonitor(application.applicationContext)
+
+    private val _uiState = MutableStateFlow(AppUiState(isOnline = networkMonitor.isOnline.value))
+    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    private val imageMemoryCache = mutableMapOf<Int, Bitmap>()
+
+    init {
+        viewModelScope.launch {
+            var wasOnline = networkMonitor.isOnline.value
+            networkMonitor.isOnline.collect { online ->
+                _uiState.update { it.copy(isOnline = online) }
+                if (online && !wasOnline && _uiState.value.loggedIn) {
+                    syncNow(silent = true)
+                }
+                wasOnline = online
+            }
+        }
+
+        viewModelScope.launch {
+            val saved = store.sessionFlow.first()
+            _uiState.update {
+                it.copy(
+                    serverUrl = saved.serverUrl,
+                    token = saved.token,
+                    lastUsername = saved.lastUsername,
+                )
+            }
+
+            if (saved.token.isNotBlank() && saved.cachedUser != null) {
+                // Instant offline-capable startup from local cache
+                _uiState.update {
+                    it.copy(
+                        initializing = false,
+                        loggedIn = true,
+                        currentUser = saved.cachedUser,
+                    )
+                }
+                reloadFromLocalDb()
+                verifySessionAndSync()
+            } else if (saved.token.isNotBlank()) {
+                try {
+                    val user = api.fetchMe(saved.serverUrl, saved.token)
+                    store.updateCachedUser(user)
+                    _uiState.update {
+                        it.copy(initializing = false, loggedIn = true, currentUser = user)
+                    }
+                    syncNow(silent = true)
+                } catch (_: Exception) {
+                    store.clearToken()
+                    _uiState.update { it.copy(initializing = false, loggedIn = false, token = "") }
+                }
+            } else {
+                _uiState.update { it.copy(initializing = false) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        networkMonitor.close()
+        localDb.close()
+    }
+
+    private fun verifySessionAndSync() {
+        val state = _uiState.value
+        if (!state.loggedIn || !state.isOnline) return
+        viewModelScope.launch {
+            try {
+                val user = api.fetchMe(state.serverUrl, state.token)
+                store.updateCachedUser(user)
+                _uiState.update { it.copy(currentUser = user) }
+                syncNow(silent = true)
+            } catch (e: ApiException) {
+                if (e.statusCode == 401) {
+                    handleAuthExpired()
+                }
+            } catch (_: Exception) {
+                // Stay in offline mode with cached data
+            }
+        }
+    }
+
+    private suspend fun handleAuthExpired() {
+        store.clearToken(clearCachedUser = false)
+        _uiState.update {
+            it.copy(
+                loggedIn = false,
+                token = "",
+                toastMessage = "Sitzung abgelaufen. Bitte erneut anmelden.",
+            )
+        }
+    }
+
+    fun setPendingShare(payload: ShareImportPayload) {
+        _uiState.update { it.copy(pendingShare = payload) }
+    }
+
+    fun clearPendingShare() {
+        _uiState.update { it.copy(pendingShare = null) }
+    }
+
+    fun clearToast() {
+        _uiState.update { it.copy(toastMessage = null) }
+    }
+
+    fun login(serverUrl: String, username: String, password: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, errorMessage = null) }
+            try {
+                val cleanedUrl = serverUrl.trim().trimEnd('/')
+                val (token, user) = api.login(cleanedUrl, username.trim(), password)
+                val previousUserId = _uiState.value.currentUser?.id
+                if (previousUserId != null && previousUserId != user.id) {
+                    localDb.clearAll()
+                    imageMemoryCache.clear()
+                }
+                store.saveSession(cleanedUrl, token, user)
+                _uiState.update {
+                    it.copy(
+                        loading = false,
+                        loggedIn = true,
+                        serverUrl = cleanedUrl,
+                        token = token,
+                        lastUsername = user.username,
+                        currentUser = user,
+                        activeTab = AppTab.TODOS,
+                        filterSort = ItemSort.PRIORITY,
+                    )
+                }
+                reloadFromLocalDb()
+                syncNow(silent = true)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(loading = false, errorMessage = e.message ?: "Anmeldung fehlgeschlagen.")
+                }
+            }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            store.clearToken(clearCachedUser = true)
+            localDb.clearAll()
+            imageMemoryCache.clear()
+            _uiState.update {
+                it.copy(
+                    loggedIn = false,
+                    token = "",
+                    currentUser = null,
+                    pendingCount = 0,
+                    items = emptyList(),
+                    categories = emptyList(),
+                    users = emptyList(),
+                    adminUsers = emptyList(),
+                )
+            }
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        val defaultSort = if (tab == AppTab.TODOS) ItemSort.PRIORITY else ItemSort.UPDATED
+        _uiState.update { it.copy(activeTab = tab, filterSort = defaultSort) }
+        reloadFromLocalDb()
+        when (tab) {
+            AppTab.TODOS, AppTab.NOTES, AppTab.CATEGORIES -> syncNow(silent = true)
+            AppTab.ADMIN -> refreshAdminUsers()
+        }
+    }
+
+    fun updateFilters(
+        scope: ItemScope? = null,
+        categoryId: Int? = _uiState.value.filterCategoryId,
+        priority: Priority? = _uiState.value.filterPriority,
+        sort: ItemSort? = null,
+        query: String? = null,
+        showDone: Boolean? = null,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                filterScope = scope ?: state.filterScope,
+                filterCategoryId = categoryId,
+                filterPriority = priority,
+                filterSort = sort ?: state.filterSort,
+                filterQuery = query ?: state.filterQuery,
+                showDone = showDone ?: state.showDone,
+            )
+        }
+        reloadFromLocalDb()
+    }
+
+    fun refreshWorkspace() {
+        syncNow(silent = false)
+    }
+
+    fun syncNow(silent: Boolean = false) {
+        val state = _uiState.value
+        if (!state.loggedIn) return
+        if (!state.isOnline) {
+            if (!silent) {
+                _uiState.update { it.copy(toastMessage = "Offline – Änderungen werden lokal gespeichert.") }
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            val result = withContext(Dispatchers.IO) {
+                syncEngine.syncAll(state.serverUrl, state.token)
+            }
+            reloadFromLocalDb()
+            when (result) {
+                is SyncResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            toastMessage = result.warning ?: if (!silent) "Synchronisiert." else it.toastMessage,
+                        )
+                    }
+                }
+                SyncResult.Offline -> {
+                    _uiState.update {
+                        it.copy(
+                            isSyncing = false,
+                            toastMessage = if (!silent) "Server nicht erreichbar – Änderungen vorgemerkt." else it.toastMessage,
+                        )
+                    }
+                }
+                SyncResult.AuthExpired -> {
+                    _uiState.update { it.copy(isSyncing = false) }
+                    handleAuthExpired()
+                }
+            }
+        }
+    }
+
+    private fun reloadFromLocalDb() {
+        val state = _uiState.value
+        val userId = state.currentUser?.id ?: return
+        val kind = if (state.activeTab == AppTab.NOTES) ItemKind.NOTE else ItemKind.TODO
+        val items = localDb.queryCachedItems(
+            kind = kind,
+            scope = state.filterScope,
+            currentUserId = userId,
+            categoryId = state.filterCategoryId,
+            priority = state.filterPriority,
+            query = state.filterQuery,
+            showDone = state.showDone,
+            sort = state.filterSort,
+        )
+        val categories = localDb.getCachedCategories()
+        val users = localDb.getCachedUsers()
+        val pendingCount = localDb.getPendingCount()
+        _uiState.update {
+            it.copy(
+                items = items,
+                categories = categories,
+                users = users,
+                pendingCount = pendingCount,
+            )
+        }
+    }
+
+    fun refreshAdminUsers() {
+        val state = _uiState.value
+        if (!state.loggedIn || state.currentUser?.isAdmin != true) return
+        viewModelScope.launch {
+            runCatching { api.listAdminUsers(state.serverUrl, state.token) }
+                .onSuccess { users -> _uiState.update { it.copy(adminUsers = users) } }
+                .onFailure { e -> _uiState.update { it.copy(toastMessage = e.message) } }
+        }
+    }
+
+    fun toggleTodoDone(item: Item) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueToggleDone(item)
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun saveItem(
+        existing: Item?,
+        kind: ItemKind,
+        title: String,
+        body: String,
+        done: Boolean,
+        priority: Priority,
+        isShared: Boolean,
+        assigneeId: Int?,
+        sharedUserIds: List<Int>,
+        categoryIds: List<Int>,
+        newImageUris: List<Uri>,
+        onSuccess: () -> Unit,
+    ) {
+        val state = _uiState.value
+        val currentUser = state.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true) }
+            try {
+                val assignee = state.users.firstOrNull { it.id == assigneeId }
+                val sharedUsers = state.users.filter { it.id in sharedUserIds }
+                val categories = state.categories.filter { it.id in categoryIds }
+
+                val preparedImages = withContext(Dispatchers.IO) {
+                    newImageUris.map { readUriBytes(it) }
+                }
+
+                withContext(Dispatchers.IO) {
+                    val savedItem = if (existing == null) {
+                        localDb.enqueueCreateItem(
+                            currentUser = currentUser,
+                            kind = kind,
+                            title = title,
+                            body = body,
+                            done = done,
+                            priority = priority,
+                            isShared = isShared,
+                            assignee = assignee,
+                            sharedUsers = sharedUsers,
+                            categories = categories,
+                        )
+                    } else {
+                        localDb.enqueueUpdateItem(
+                            existing = existing,
+                            kind = kind,
+                            title = title,
+                            body = body,
+                            done = done,
+                            priority = priority,
+                            isShared = isShared,
+                            assignee = assignee,
+                            sharedUsers = sharedUsers,
+                            categories = categories,
+                        )
+                    }
+
+                    for ((fileName, mimeType, bytes) in preparedImages) {
+                        localDb.enqueueUploadImage(savedItem.id, fileName, mimeType, bytes)
+                    }
+                }
+
+                val targetTab = if (kind == ItemKind.TODO) AppTab.TODOS else AppTab.NOTES
+                _uiState.update {
+                    it.copy(
+                        loading = false,
+                        activeTab = targetTab,
+                        filterSort = if (targetTab == AppTab.TODOS) ItemSort.PRIORITY else ItemSort.UPDATED,
+                        toastMessage = if (it.isOnline) "Gespeichert." else "Offline gespeichert – wird synchronisiert.",
+                    )
+                }
+                reloadFromLocalDb()
+                onSuccess()
+                syncNow(silent = true)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(loading = false, toastMessage = e.message ?: "Fehler beim Speichern.")
+                }
+            }
+        }
+    }
+
+    private fun readUriBytes(uri: Uri): Triple<String, String, ByteArray> {
+        val resolver = getApplication<Application>().contentResolver
+        val mime = resolver.getType(uri) ?: "image/jpeg"
+        var name = "image.jpg"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) name = c.getString(idx) ?: name
+            }
+        }
+        val raw = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Konnte Bild nicht lesen.")
+        return Triple(name, mime, raw)
+    }
+
+    fun deleteItem(item: Item, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueDeleteItem(item.id)
+            }
+            _uiState.update { it.copy(toastMessage = "Eintrag gelöscht.") }
+            reloadFromLocalDb()
+            onSuccess()
+            syncNow(silent = true)
+        }
+    }
+
+    fun deleteAttachment(itemId: Int, attachmentId: Int, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueDeleteAttachment(itemId, attachmentId)
+                localDb.getImageCacheFile(attachmentId).delete()
+            }
+            imageMemoryCache.remove(attachmentId)
+            reloadFromLocalDb()
+            onDeleted()
+            syncNow(silent = true)
+        }
+    }
+
+    suspend fun loadAttachmentBitmap(attachment: Attachment): Bitmap? {
+        imageMemoryCache[attachment.id]?.let { return it }
+
+        val localPath = attachment.localPath
+        if (!localPath.isNullOrBlank()) {
+            val file = File(localPath)
+            if (file.exists()) {
+                val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.absolutePath) }
+                if (bmp != null) {
+                    imageMemoryCache[attachment.id] = bmp
+                    return bmp
+                }
+            }
+        }
+
+        val diskCache = localDb.getImageCacheFile(attachment.id)
+        if (diskCache.exists()) {
+            val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(diskCache.absolutePath) }
+            if (bmp != null) {
+                imageMemoryCache[attachment.id] = bmp
+                return bmp
+            }
+        }
+
+        val state = _uiState.value
+        if (!state.isOnline || attachment.url.isBlank()) return null
+
+        return runCatching {
+            val bytes = api.fetchImageBytes(state.serverUrl, state.token, attachment.url) ?: return null
+            withContext(Dispatchers.IO) {
+                diskCache.writeBytes(bytes)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.getOrNull()?.also { bmp ->
+            imageMemoryCache[attachment.id] = bmp
+        }
+    }
+
+    fun createCategory(name: String, color: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueCreateCategory(name, color)
+            }
+            _uiState.update { it.copy(toastMessage = "Kategorie angelegt.") }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun deleteCategory(categoryId: Int) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueDeleteCategory(categoryId)
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun createAdminUser(username: String, displayName: String, password: String, isAdmin: Boolean) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                api.createAdminUser(state.serverUrl, state.token, username, displayName, password, isAdmin)
+                refreshAdminUsers()
+                syncNow(silent = true)
+                _uiState.update { it.copy(toastMessage = "Benutzer erstellt.") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(toastMessage = e.message) }
+            }
+        }
+    }
+
+    fun toggleAdminUserActive(user: UserAccount) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                api.updateAdminUser(state.serverUrl, state.token, user.id, isActive = !user.isActive)
+                refreshAdminUsers()
+                syncNow(silent = true)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(toastMessage = e.message) }
+            }
+        }
+    }
+
+    fun changeOwnPassword(currentPw: String, newPw: String, onSuccess: () -> Unit) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            try {
+                api.changePassword(state.serverUrl, state.token, currentPw, newPw)
+                _uiState.update { it.copy(toastMessage = "Passwort geändert.") }
+                onSuccess()
+            } catch (e: Exception) {
+                _uiState.update { it.copy(toastMessage = e.message) }
+            }
+        }
+    }
+}

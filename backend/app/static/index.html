@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GetItDone – Notizen &amp; Todos</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <section id="login-view" class="login-container hidden">
+      <div class="card login-card">
+        <h1>GetItDone</h1>
+        <p class="muted">Reintext-Notizen &amp; Todos für Haushalt und Team. Konten werden vom Administrator angelegt.</p>
+        <form id="login-form" class="stack">
+          <label class="field">
+            <span>Benutzername</span>
+            <input type="text" id="login-username" autocomplete="username" required />
+          </label>
+          <label class="field">
+            <span>Passwort</span>
+            <input type="password" id="login-password" autocomplete="current-password" required />
+          </label>
+          <div id="login-error" class="error-box hidden"></div>
+          <button type="submit" class="btn btn-primary">Anmelden</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="main-view" class="hidden">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <strong>GetItDone</strong>
+            <span id="user-badge" class="badge badge-neutral"></span>
+          </div>
+          <nav class="nav-tabs" aria-label="Bereiche">
+            <button type="button" class="tab-btn active" data-tab="todos">Todos</button>
+            <button type="button" class="tab-btn" data-tab="notes">Notizen</button>
+            <button type="button" class="tab-btn" data-tab="categories">Kategorien</button>
+            <button type="button" id="admin-tab-btn" class="tab-btn hidden" data-tab="admin">Benutzer</button>
+            <button type="button" class="tab-btn" data-tab="account">Passwort</button>
+          </nav>
+          <button type="button" id="logout-btn" class="btn btn-ghost">Abmelden</button>
+        </div>
+      </header>
+
+      <main class="container">
+        <div id="global-toast" class="toast hidden"></div>
+
+        <!-- Todos & Notes shared workspace -->
+        <section id="tab-items">
+          <div class="toolbar card">
+            <div class="toolbar-row">
+              <input type="search" id="filter-query" placeholder="Suche in Titel, Text oder URL..." />
+              <button type="button" id="new-item-btn" class="btn btn-primary">+ Neu</button>
+            </div>
+            <div class="toolbar-row filters-row">
+              <select id="filter-scope" aria-label="Sichtbarkeit">
+                <option value="all">Alle sichtbaren</option>
+                <option value="mine">Meine</option>
+                <option value="assigned">Mir zugewiesen</option>
+                <option value="shared">Geteilt</option>
+              </select>
+              <select id="filter-category" aria-label="Kategorie">
+                <option value="">Alle Kategorien</option>
+              </select>
+              <select id="filter-priority" aria-label="Priorität">
+                <option value="">Alle Prioritäten</option>
+                <option value="urgent">Dringend</option>
+                <option value="high">Hoch</option>
+                <option value="medium">Mittel</option>
+                <option value="low">Niedrig</option>
+              </select>
+              <select id="filter-sort" aria-label="Sortierung">
+                <option value="priority">Sortierung: Priorität</option>
+                <option value="updated">Sortierung: Zuletzt geändert</option>
+                <option value="created">Sortierung: Erstellt</option>
+              </select>
+              <label id="show-done-wrap" class="checkbox-inline">
+                <input type="checkbox" id="filter-show-done" checked />
+                <span>Erledigte zeigen</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="items-list" class="items-grid"></div>
+          <div id="items-empty" class="empty-state hidden">Keine Einträge gefunden.</div>
+        </section>
+
+        <!-- Categories Tab -->
+        <section id="tab-categories" class="hidden">
+          <div class="card stack">
+            <h2>Kategorien verwalten</h2>
+            <form id="category-form" class="inline-form">
+              <input type="text" id="category-name" placeholder="Neue Kategorie..." maxlength="50" required />
+              <input type="color" id="category-color" value="#2563eb" aria-label="Farbe" />
+              <button type="submit" class="btn btn-primary">Anlegen</button>
+            </form>
+            <div id="categories-list" class="list-stack"></div>
+          </div>
+        </section>
+
+        <!-- Admin Users Tab -->
+        <section id="tab-admin" class="hidden">
+          <div class="card stack">
+            <h2>Benutzer anlegen</h2>
+            <form id="admin-user-form" class="grid-form">
+              <label class="field">
+                <span>Benutzername</span>
+                <input type="text" id="admin-new-username" required minlength="2" maxlength="64" />
+              </label>
+              <label class="field">
+                <span>Anzeigename</span>
+                <input type="text" id="admin-new-display" required maxlength="80" />
+              </label>
+              <label class="field">
+                <span>Initiales Passwort</span>
+                <input type="password" id="admin-new-password" required minlength="6" />
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="admin-new-is-admin" />
+                <span>Administrator</span>
+              </label>
+              <div>
+                <button type="submit" class="btn btn-primary">Benutzer erstellen</button>
+              </div>
+            </form>
+          </div>
+          <div class="card stack" style="margin-top: 16px;">
+            <h2>Vorhandene Benutzer</h2>
+            <div id="admin-users-list" class="list-stack"></div>
+          </div>
+        </section>
+
+        <!-- Account / Password Tab -->
+        <section id="tab-account" class="hidden">
+          <div class="card stack" style="max-width: 460px;">
+            <h2>Eigenes Passwort ändern</h2>
+            <form id="password-form" class="stack">
+              <label class="field">
+                <span>Aktuelles Passwort</span>
+                <input type="password" id="pw-current" required />
+              </label>
+              <label class="field">
+                <span>Neues Passwort (mind. 6 Zeichen)</span>
+                <input type="password" id="pw-new" required minlength="6" />
+              </label>
+              <button type="submit" class="btn btn-primary">Passwort speichern</button>
+            </form>
+          </div>
+        </section>
+      </main>
+    </section>
+
+    <!-- Create / Edit Item Modal -->
+    <dialog id="item-modal" class="modal">
+      <form id="item-form" class="modal-card stack" method="dialog">
+        <div class="modal-header">
+          <h2 id="item-modal-title">Neuer Eintrag</h2>
+          <button type="button" id="item-modal-close" class="btn btn-ghost">Schließen</button>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Typ</span>
+            <select id="item-kind">
+              <option value="todo">Todo</option>
+              <option value="note">Notiz</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Priorität</span>
+            <select id="item-priority">
+              <option value="urgent">Dringend</option>
+              <option value="high">Hoch</option>
+              <option value="medium" selected>Mittel</option>
+              <option value="low">Niedrig</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Titel</span>
+          <input type="text" id="item-title" maxlength="200" required />
+        </label>
+
+        <label class="field">
+          <span>Reintext &amp; URLs (keine Formatierung)</span>
+          <textarea id="item-body" rows="6" placeholder="Text oder https://... URLs eingeben"></textarea>
+        </label>
+
+        <div class="field">
+          <span>Kategorien</span>
+          <div id="item-categories-picker" class="chips-picker"></div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Aufgabe vergeben an</span>
+            <select id="item-assignee">
+              <option value="">Niemand</option>
+            </select>
+          </label>
+          <div class="field" id="item-done-wrap">
+            <span>Status</span>
+            <label class="checkbox-inline" style="margin-top: 8px;">
+              <input type="checkbox" id="item-done" />
+              <span>Erledigt</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="item-sharing-section" class="stack-sm">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="item-is-shared" />
+            <span>Für alle Benutzer freigeben (gemeinsam)</span>
+          </label>
+          <div class="field">
+            <span>Oder gezielt teilen mit</span>
+            <div id="item-share-users-picker" class="chips-picker"></div>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Bilder anhängen (PNG, JPEG, GIF, WebP)</span>
+          <input type="file" id="item-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple />
+          <div id="item-existing-images" class="thumbs-row"></div>
+        </div>
+
+        <div id="item-form-error" class="error-box hidden"></div>
+
+        <div class="modal-actions">
+          <button type="button" id="item-delete-btn" class="btn btn-danger hidden">Löschen</button>
+          <div class="spacer"></div>
+          <button type="button" id="item-cancel-btn" class="btn btn-ghost">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">Speichern</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Image Preview Modal -->
+    <dialog id="image-modal" class="modal">
+      <div class="modal-card image-preview-card">
+        <div class="modal-header">
+          <strong id="image-modal-name">Bild</strong>
+          <button type="button" id="image-modal-close" class="btn btn-ghost">Schließen</button>
+        </div>
+        <img id="image-modal-img" alt="Vorschau" />
+      </div>
+    </dialog>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

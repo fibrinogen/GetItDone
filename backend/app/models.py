@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from enum import Enum
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class ItemKind(str, Enum):
+    NOTE = "note"
+    TODO = "todo"
+
+
+class Priority(str, Enum):
+    URGENT = "urgent"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class UserSummary(BaseModel):
+    id: int
+    username: str
+    display_name: str
+
+
+class UserOut(UserSummary):
+    is_admin: bool
+    is_active: bool
+    created_at: str
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class LoginResponse(BaseModel):
+    token: str
+    user: UserOut
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=6, max_length=256)
+
+
+class CreateUserRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=64)
+    display_name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=6, max_length=256)
+    is_admin: bool = False
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or any(ch.isspace() for ch in cleaned):
+            raise ValueError("Benutzername darf keine Leerzeichen enthalten.")
+        return cleaned
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Anzeigename darf nicht leer sein.")
+        return cleaned
+
+
+class UpdateUserRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+    is_admin: bool | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=6, max_length=256)
+
+
+class CategoryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    color: str = Field(default="#2563eb", pattern=r"^#[0-9a-fA-F]{6}$")
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Kategoriename darf nicht leer sein.")
+        return cleaned
+
+
+class CategoryUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=50)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class CategoryOut(BaseModel):
+    id: int
+    name: str
+    color: str
+    created_at: str
+
+
+class AttachmentOut(BaseModel):
+    id: int
+    item_id: int
+    original_name: str
+    mime_type: str
+    size_bytes: int
+    url: str
+    created_at: str
+
+
+class ItemCreateRequest(BaseModel):
+    kind: ItemKind
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(default="", max_length=20000)
+    done: bool = False
+    priority: Priority = Priority.MEDIUM
+    is_shared: bool = False
+    assignee_id: int | None = None
+    shared_user_ids: list[int] = Field(default_factory=list)
+    category_ids: list[int] = Field(default_factory=list)
+    client_uuid: str | None = Field(default=None, max_length=64)
+
+    @field_validator("client_uuid")
+    @classmethod
+    def clean_client_uuid(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Titel darf nicht leer sein.")
+        return cleaned
+
+
+class ItemUpdateRequest(BaseModel):
+    kind: ItemKind | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    body: str | None = Field(default=None, max_length=20000)
+    done: bool | None = None
+    priority: Priority | None = None
+    is_shared: bool | None = None
+    assignee_id: int | None = None
+    clear_assignee: bool = False
+    shared_user_ids: list[int] | None = None
+    category_ids: list[int] | None = None
+
+
+class ItemOut(BaseModel):
+    id: int
+    kind: ItemKind
+    title: str
+    body: str
+    done: bool
+    priority: Priority
+    is_shared: bool
+    owner: UserSummary
+    assignee: UserSummary | None
+    shared_users: list[UserSummary]
+    categories: list[CategoryOut]
+    attachments: list[AttachmentOut]
+    detected_urls: list[str]
+    can_manage_sharing: bool
+    client_uuid: str | None = None
+    created_at: str
+    updated_at: str

@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+
+from app.auth import AuthUser, get_current_user
+from app.db import get_db, utc_now_iso
+from app.items_repo import (
+    PRIORITY_ORDER_SQL,
+    hydrate_items,
+    require_edit_item,
+    require_view_item,
+    validate_category_ids,
+    validate_user_ids,
+)
+from app.models import ItemCreateRequest, ItemKind, ItemOut, ItemUpdateRequest, Priority
+
+router = APIRouter(prefix="/api/items", tags=["items"])
+
+
+@router.get("", response_model=list[ItemOut])
+def list_items(
+    kind: ItemKind | None = None,
+    scope: Literal["all", "mine", "assigned", "shared"] = "all",
+    done: bool | None = None,
+    category_id: int | None = None,
+    priority: Priority | None = None,
+    q: str | None = Query(default=None, max_length=120),
+    sort: Literal["priority", "updated", "created"] | None = None,
+    user: AuthUser = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> list[ItemOut]:
+    conditions = [
+        """(
+            i.owner_id = ?
+            OR i.assignee_id = ?
+            OR i.is_shared = 1
+            OR EXISTS (
+                SELECT 1 FROM item_shares s
+                WHERE s.item_id = i.id AND s.user_id = ?
+            )
+        )"""
+    ]
+    params: list[object] = [user.id, user.id, user.id]
+
+    if kind is not None:
+        conditions.append("i.kind = ?")
+        params.append(kind.value)
+
+    if scope == "mine":
+        conditions.append("i.owner_id = ?")
+        params.append(user.id)
+    elif scope == "assigned":
+        conditions.append("i.assignee_id = ?")
+        params.append(user.id)
+    elif scope == "shared":
+        conditions.append(
+            "(i.is_shared = 1 OR EXISTS (SELECT 1 FROM item_shares s2 WHERE s2.item_id = i.id))"
+        )
+
+    if done is not None:
+        conditions.append("i.done = ?")
+        params.append(int(done))
+
+    if priority is not None:
+        conditions.append("i.priority = ?")
+        params.append(priority.value)
+
+    if category_id is not None:
+        conditions.append(
+            "EXISTS (SELECT 1 FROM item_categories ic WHERE ic.item_id = i.id AND ic.category_id = ?)"
+        )
+        params.append(category_id)
+
+    if q is not None and q.strip():
+        needle = f"%{q.strip()}%"
+        conditions.append("(i.title LIKE ? COLLATE NOCASE OR i.body LIKE ? COLLATE NOCASE)")
+        params.extend([needle, needle])
+
+    effective_sort = sort
+    if effective_sort is None:
+        effective_sort = "priority" if kind == ItemKind.TODO else "updated"
+
+    if effective_sort == "priority":
+        order_sql = f"i.done ASC, {PRIORITY_ORDER_SQL} DESC, i.updated_at DESC, i.id DESC"
+    elif effective_sort == "created":
+        order_sql = "i.created_at DESC, i.id DESC"
+    else:
+        order_sql = "i.updated_at DESC, i.id DESC"
+
+    sql = f"""
+        SELECT i.*
+        FROM items i
+        WHERE {' AND '.join(conditions)}
+        ORDER BY {order_sql}
+    """
+    rows = conn.execute(sql, params).fetchall()
+    return hydrate_items(conn, rows, user)
+
+
+@router.post("", response_model=ItemOut, status_code=status.HTTP_201_CREATED)
+def create_item(
+    payload: ItemCreateRequest,
+    user: AuthUser = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> ItemOut:
+    if payload.client_uuid is not None:
+        existing_row = conn.execute(
+            "SELECT * FROM items WHERE owner_id = ? AND client_uuid = ?",
+            (user.id, payload.client_uuid),
+        ).fetchone()
+        if existing_row is not None:
+            return hydrate_items(conn, [existing_row], user)[0]
+
+    assignee_id = payload.assignee_id
+    if assignee_id is not None:
+        validate_user_ids(conn, [assignee_id])
+
+    shared_user_ids = [
+        uid for uid in validate_user_ids(conn, payload.shared_user_ids) if uid != user.id
+    ]
+    category_ids = validate_category_ids(conn, payload.category_ids)
+
+    now = utc_now_iso()
+    done_flag = int(payload.done) if payload.kind == ItemKind.TODO else 0
+
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO items (
+                kind, title, body, done, priority, is_shared,
+                owner_id, assignee_id, client_uuid, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.kind.value,
+                payload.title,
+                payload.body,
+                done_flag,
+                payload.priority.value,
+                int(payload.is_shared),
+                user.id,
+                assignee_id,
+                payload.client_uuid,
+                now,
+                now,
+            ),
+        )
+    except sqlite3.IntegrityError:
+        if payload.client_uuid is not None:
+            existing_row = conn.execute(
+                "SELECT * FROM items WHERE owner_id = ? AND client_uuid = ?",
+                (user.id, payload.client_uuid),
+            ).fetchone()
+            if existing_row is not None:
+                return hydrate_items(conn, [existing_row], user)[0]
+        raise
+    item_id = int(cur.lastrowid)
+
+    for uid in shared_user_ids:
+        conn.execute(
+            "INSERT OR IGNORE INTO item_shares (item_id, user_id) VALUES (?, ?)",
+            (item_id, uid),
+        )
+
+    for cid in category_ids:
+        conn.execute(
+            "INSERT OR IGNORE INTO item_categories (item_id, category_id) VALUES (?, ?)",
+            (item_id, cid),
+        )
+
+    conn.commit()
+    row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+    assert row is not None
+    return hydrate_items(conn, [row], user)[0]
+
+
+@router.get("/{item_id}", response_model=ItemOut)
+def get_item(
+    item_id: int,
+    user: AuthUser = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> ItemOut:
+    row = require_view_item(conn, item_id, user)
+    return hydrate_items(conn, [row], user)[0]
+
+
+@router.patch("/{item_id}", response_model=ItemOut)
+def update_item(
+    item_id: int,
+    payload: ItemUpdateRequest,
+    user: AuthUser = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> ItemOut:
+    existing = require_edit_item(conn, item_id, user)
+    can_manage_sharing = int(existing["owner_id"]) == user.id or user.is_admin
+
+    if (payload.is_shared is not None or payload.shared_user_ids is not None) and not can_manage_sharing:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Nur der Ersteller oder ein Administrator darf Freigaben ändern.",
+        )
+
+    new_kind = payload.kind.value if payload.kind is not None else str(existing["kind"])
+    new_title = payload.title.strip() if payload.title is not None else str(existing["title"])
+    if not new_title:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Titel darf nicht leer sein.",
+        )
+    new_body = payload.body if payload.body is not None else str(existing["body"])
+    new_done = (
+        int(payload.done)
+        if payload.done is not None
+        else (int(existing["done"]) if new_kind == ItemKind.TODO.value else 0)
+    )
+    if new_kind == ItemKind.NOTE.value:
+        new_done = 0
+
+    new_priority = (
+        payload.priority.value if payload.priority is not None else str(existing["priority"])
+    )
+    new_is_shared = (
+        int(payload.is_shared) if payload.is_shared is not None else int(existing["is_shared"])
+    )
+
+    if payload.clear_assignee:
+        new_assignee_id = None
+    elif payload.assignee_id is not None:
+        validate_user_ids(conn, [payload.assignee_id])
+        new_assignee_id = payload.assignee_id
+    else:
+        new_assignee_id = (
+            int(existing["assignee_id"]) if existing["assignee_id"] is not None else None
+        )
+
+    now = utc_now_iso()
+    conn.execute(
+        """
+        UPDATE items
+        SET kind = ?, title = ?, body = ?, done = ?, priority = ?,
+            is_shared = ?, assignee_id = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            new_kind,
+            new_title,
+            new_body,
+            new_done,
+            new_priority,
+            new_is_shared,
+            new_assignee_id,
+            now,
+            item_id,
+        ),
+    )
+
+    if payload.shared_user_ids is not None:
+        owner_id = int(existing["owner_id"])
+        validated_shares = [
+            uid for uid in validate_user_ids(conn, payload.shared_user_ids) if uid != owner_id
+        ]
+        conn.execute("DELETE FROM item_shares WHERE item_id = ?", (item_id,))
+        for uid in validated_shares:
+            conn.execute(
+                "INSERT OR IGNORE INTO item_shares (item_id, user_id) VALUES (?, ?)",
+                (item_id, uid),
+            )
+
+    if payload.category_ids is not None:
+        validated_cats = validate_category_ids(conn, payload.category_ids)
+        conn.execute("DELETE FROM item_categories WHERE item_id = ?", (item_id,))
+        for cid in validated_cats:
+            conn.execute(
+                "INSERT OR IGNORE INTO item_categories (item_id, category_id) VALUES (?, ?)",
+                (item_id, cid),
+            )
+
+    conn.commit()
+    updated = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+    assert updated is not None
+    return hydrate_items(conn, [updated], user)[0]
+
+
+@router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_item(
+    item_id: int,
+    request: Request,
+    user: AuthUser = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> None:
+    existing = require_view_item(conn, item_id, user)
+    if int(existing["owner_id"]) != user.id and not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Nur der Ersteller oder ein Administrator darf diesen Eintrag löschen.",
+        )
+
+    attachment_rows = conn.execute(
+        "SELECT stored_name FROM attachments WHERE item_id = ?",
+        (item_id,),
+    ).fetchall()
+    conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+    conn.commit()
+
+    uploads_dir: Path = request.app.state.settings.uploads_dir
+    for row in attachment_rows:
+        file_path = uploads_dir / str(row["stored_name"])
+        if file_path.exists():
+            file_path.unlink(missing_ok=True)

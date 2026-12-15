@@ -1,0 +1,22 @@
+services:
+  getitdone:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: getitdone
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      GETITDONE_DATA_DIR: /app/data
+      GETITDONE_SECRET_KEY: ${GETITDONE_SECRET_KEY:-dev-insecure-change-me}
+      GETITDONE_ADMIN_USERNAME: ${GETITDONE_ADMIN_USERNAME:-admin}
+      GETITDONE_ADMIN_PASSWORD: ${GETITDONE_ADMIN_PASSWORD:-}
+      GETITDONE_ADMIN_DISPLAY_NAME: ${GETITDONE_ADMIN_DISPLAY_NAME:-Administrator}
+      GETITDONE_MAX_UPLOAD_MB: ${GETITDONE_MAX_UPLOAD_MB:-10}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - getitdone_data:/app/data
+
+volumes:
+  getitdone_data:

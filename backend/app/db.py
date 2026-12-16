@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS items (
     done INTEGER NOT NULL DEFAULT 0,
     priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('urgent', 'high', 'medium', 'low')),
     is_shared INTEGER NOT NULL DEFAULT 0,
+    is_focus INTEGER NOT NULL DEFAULT 0,
+    is_parked INTEGER NOT NULL DEFAULT 0,
+    effort TEXT CHECK(effort IN ('quick', 'deep')),
     owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     client_uuid TEXT,
@@ -65,10 +68,19 @@ CREATE TABLE IF NOT EXISTS attachments (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS subtasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_items_kind_done ON items(kind, done);
 CREATE INDEX IF NOT EXISTS idx_items_owner ON items(owner_id);
 CREATE INDEX IF NOT EXISTS idx_items_assignee ON items(assignee_id);
 CREATE INDEX IF NOT EXISTS idx_attachments_item ON attachments(item_id);
+CREATE INDEX IF NOT EXISTS idx_subtasks_item ON subtasks(item_id, position);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_owner_client_uuid
     ON items(owner_id, client_uuid) WHERE client_uuid IS NOT NULL;
 """
@@ -103,6 +115,14 @@ def init_db(db_path: Path) -> None:
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_items_owner_client_uuid
                 ON items(owner_id, client_uuid) WHERE client_uuid IS NOT NULL
                 """
+            )
+        if "is_focus" not in cols:
+            conn.execute("ALTER TABLE items ADD COLUMN is_focus INTEGER NOT NULL DEFAULT 0")
+        if "is_parked" not in cols:
+            conn.execute("ALTER TABLE items ADD COLUMN is_parked INTEGER NOT NULL DEFAULT 0")
+        if "effort" not in cols:
+            conn.execute(
+                "ALTER TABLE items ADD COLUMN effort TEXT CHECK(effort IN ('quick', 'deep'))"
             )
         cat_count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]

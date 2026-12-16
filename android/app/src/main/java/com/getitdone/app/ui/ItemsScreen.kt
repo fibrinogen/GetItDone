@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,10 +60,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.getitdone.app.data.Attachment
+import com.getitdone.app.data.EffortLevel
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
 import com.getitdone.app.data.ItemScope
 import com.getitdone.app.data.ItemSort
+import com.getitdone.app.data.ParkedFilter
 import com.getitdone.app.data.Priority
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -72,11 +76,15 @@ fun ItemsScreen(
         scope: ItemScope?,
         categoryId: Int?,
         priority: Priority?,
+        effort: EffortLevel?,
+        parked: ParkedFilter?,
         sort: ItemSort?,
         query: String?,
         showDone: Boolean?,
     ) -> Unit,
     onToggleDone: (Item) -> Unit,
+    onToggleFocus: (Item) -> Unit,
+    onToggleSubtask: (Item, Int) -> Unit,
     onOpenItem: (Item) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
 ) {
@@ -84,6 +92,7 @@ fun ItemsScreen(
     var showCategoryMenu by remember { mutableStateOf(false) }
     var showPriorityMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showParkedMenu by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.loading) {
@@ -96,17 +105,56 @@ fun ItemsScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (state.activeTab == AppTab.TODAY) {
+                Surface(
+                    color = Color(0xFFEFF6FF),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val count = state.items.size
+                    val msg = if (count > 3) {
+                        "Fokus heute: $count Aufgaben – Tipp: Maximal 3 gleichzeitig halten den Kopf frei."
+                    } else {
+                        "Fokus heute: $count / 3 Aufgaben ausgewählt. Nur das Wesentliche im Blick."
+                    }
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF1E3A8A),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = state.filterQuery,
                 onValueChange = { q ->
-                    onUpdateFilters(null, state.filterCategoryId, state.filterPriority, null, q, null)
+                    onUpdateFilters(
+                        null,
+                        state.filterCategoryId,
+                        state.filterPriority,
+                        state.filterEffort,
+                        null,
+                        null,
+                        q,
+                        null,
+                    )
                 },
                 placeholder = { Text("Suche in Titel, Text oder URL...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.filterQuery.isNotEmpty()) {
                         IconButton(onClick = {
-                            onUpdateFilters(null, state.filterCategoryId, state.filterPriority, null, "", null)
+                            onUpdateFilters(
+                                null,
+                                state.filterCategoryId,
+                                state.filterPriority,
+                                state.filterEffort,
+                                null,
+                                null,
+                                "",
+                                null,
+                            )
                         }) {
                             Icon(Icons.Default.Close, contentDescription = "Suche leeren")
                         }
@@ -123,11 +171,73 @@ fun ItemsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (state.activeTab == AppTab.TODAY || state.activeTab == AppTab.TODOS) {
+                    EffortLevel.entries.forEach { eff ->
+                        val active = state.filterEffort == eff
+                        FilterChip(
+                            selected = active,
+                            onClick = {
+                                onUpdateFilters(
+                                    null,
+                                    state.filterCategoryId,
+                                    state.filterPriority,
+                                    if (active) null else eff,
+                                    null,
+                                    null,
+                                    null,
+                                    null,
+                                )
+                            },
+                            label = { Text(eff.label) },
+                        )
+                    }
+                }
+
+                if (state.activeTab == AppTab.TODOS) {
+                    Box {
+                        OutlinedButton(onClick = { showParkedMenu = true }) {
+                            Text(state.filterParked.label)
+                        }
+                        DropdownMenu(
+                            expanded = showParkedMenu,
+                            onDismissRequest = { showParkedMenu = false },
+                        ) {
+                            ParkedFilter.entries.forEach { pf ->
+                                DropdownMenuItem(
+                                    text = { Text(pf.label) },
+                                    onClick = {
+                                        showParkedMenu = false
+                                        onUpdateFilters(
+                                            null,
+                                            state.filterCategoryId,
+                                            state.filterPriority,
+                                            state.filterEffort,
+                                            pf,
+                                            null,
+                                            null,
+                                            null,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 ItemScope.entries.forEach { scope ->
                     FilterChip(
                         selected = state.filterScope == scope,
                         onClick = {
-                            onUpdateFilters(scope, state.filterCategoryId, state.filterPriority, null, null, null)
+                            onUpdateFilters(
+                                scope,
+                                state.filterCategoryId,
+                                state.filterPriority,
+                                state.filterEffort,
+                                null,
+                                null,
+                                null,
+                                null,
+                            )
                         },
                         label = { Text(scope.label) },
                     )
@@ -146,7 +256,16 @@ fun ItemsScreen(
                             text = { Text("Alle Kategorien") },
                             onClick = {
                                 showCategoryMenu = false
-                                onUpdateFilters(null, null, state.filterPriority, null, null, null)
+                                onUpdateFilters(
+                                    null,
+                                    null,
+                                    state.filterPriority,
+                                    state.filterEffort,
+                                    null,
+                                    null,
+                                    null,
+                                    null,
+                                )
                             },
                         )
                         state.categories.forEach { cat ->
@@ -154,7 +273,16 @@ fun ItemsScreen(
                                 text = { Text(cat.name) },
                                 onClick = {
                                     showCategoryMenu = false
-                                    onUpdateFilters(null, cat.id, state.filterPriority, null, null, null)
+                                    onUpdateFilters(
+                                        null,
+                                        cat.id,
+                                        state.filterPriority,
+                                        state.filterEffort,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                    )
                                 },
                             )
                         }
@@ -173,7 +301,16 @@ fun ItemsScreen(
                             text = { Text("Alle Prioritäten") },
                             onClick = {
                                 showPriorityMenu = false
-                                onUpdateFilters(null, state.filterCategoryId, null, null, null, null)
+                                onUpdateFilters(
+                                    null,
+                                    state.filterCategoryId,
+                                    null,
+                                    state.filterEffort,
+                                    null,
+                                    null,
+                                    null,
+                                    null,
+                                )
                             },
                         )
                         Priority.entries.forEach { prio ->
@@ -181,7 +318,16 @@ fun ItemsScreen(
                                 text = { Text(prio.label) },
                                 onClick = {
                                     showPriorityMenu = false
-                                    onUpdateFilters(null, state.filterCategoryId, prio, null, null, null)
+                                    onUpdateFilters(
+                                        null,
+                                        state.filterCategoryId,
+                                        prio,
+                                        state.filterEffort,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                    )
                                 },
                             )
                         }
@@ -201,7 +347,16 @@ fun ItemsScreen(
                                 text = { Text(sort.label) },
                                 onClick = {
                                     showSortMenu = false
-                                    onUpdateFilters(null, state.filterCategoryId, state.filterPriority, sort, null, null)
+                                    onUpdateFilters(
+                                        null,
+                                        state.filterCategoryId,
+                                        state.filterPriority,
+                                        state.filterEffort,
+                                        null,
+                                        sort,
+                                        null,
+                                        null,
+                                    )
                                 },
                             )
                         }
@@ -216,6 +371,8 @@ fun ItemsScreen(
                                 null,
                                 state.filterCategoryId,
                                 state.filterPriority,
+                                state.filterEffort,
+                                null,
                                 null,
                                 null,
                                 !state.showDone,
@@ -228,9 +385,18 @@ fun ItemsScreen(
         }
 
         if (state.items.isEmpty() && !state.loading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    "Keine Einträge gefunden.",
+                    text = if (state.activeTab == AppTab.TODAY) {
+                        "Für heute ist noch nichts ausgewählt. Markiere wichtige Todos mit dem Stern für deinen Fokus."
+                    } else {
+                        "Keine Einträge gefunden."
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -245,6 +411,8 @@ fun ItemsScreen(
                     ItemCard(
                         item = item,
                         onToggleDone = { onToggleDone(item) },
+                        onToggleFocus = { onToggleFocus(item) },
+                        onToggleSubtask = { idx -> onToggleSubtask(item, idx) },
                         onClick = { onOpenItem(item) },
                         onImageClick = { previewAttachment = it },
                         loadBitmap = loadBitmap,
@@ -269,6 +437,8 @@ fun ItemsScreen(
 private fun ItemCard(
     item: Item,
     onToggleDone: () -> Unit,
+    onToggleFocus: () -> Unit,
+    onToggleSubtask: (Int) -> Unit,
     onClick: () -> Unit,
     onImageClick: (Attachment) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
@@ -312,6 +482,15 @@ private fun ItemCard(
                         ),
                         modifier = Modifier.weight(1f),
                     )
+                    if (item.kind == ItemKind.TODO) {
+                        IconButton(onClick = onToggleFocus) {
+                            Icon(
+                                imageVector = if (item.isFocus) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "Für Heute markieren",
+                                tint = if (item.isFocus) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 if (item.body.isNotBlank()) {
@@ -321,11 +500,65 @@ private fun ItemCard(
                     )
                 }
 
+                if (item.kind == ItemKind.TODO && item.subtasks.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            item.subtasks.forEachIndexed { idx, sub ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggleSubtask(idx) },
+                                ) {
+                                    Checkbox(
+                                        checked = sub.done,
+                                        onCheckedChange = { onToggleSubtask(idx) },
+                                    )
+                                    Text(
+                                        text = sub.title,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            textDecoration = if (sub.done) TextDecoration.LineThrough else TextDecoration.None,
+                                        ),
+                                        color = if (sub.done) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     BadgePill(text = item.priority.label, background = priorityColor(item.priority))
+                    if (item.isFocus) {
+                        BadgePill(text = "Heute", background = Color(0xFFD97706))
+                    }
+                    if (item.isParked) {
+                        BadgePill(text = "Parkplatz", background = Color(0xFF64748B))
+                    }
+                    item.effort?.let { eff ->
+                        BadgePill(
+                            text = eff.label,
+                            background = if (eff == EffortLevel.QUICK) Color(0xFF16A34A) else Color(0xFF7C3AED),
+                        )
+                    }
+                    if (item.subtasks.isNotEmpty()) {
+                        val doneCount = item.subtasks.count { it.done }
+                        BadgePill(
+                            text = "$doneCount/${item.subtasks.size} Schritte",
+                            background = Color(0xFF475569),
+                        )
+                    }
                     item.categories.forEach { cat ->
                         BadgePill(text = cat.name, background = parseHexColor(cat.color))
                     }

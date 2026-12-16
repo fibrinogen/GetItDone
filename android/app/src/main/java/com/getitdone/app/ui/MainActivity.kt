@@ -7,12 +7,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
@@ -20,10 +24,14 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.getitdone.app.data.Item
@@ -118,6 +127,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
     var editingItem by remember { mutableStateOf<Item?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
+    var showServerDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.toastMessage) {
@@ -137,12 +147,41 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
 
     if (!state.loggedIn) {
         LoginScreen(
-            initialServerUrl = state.serverUrl,
+            serverUrl = state.serverUrl,
             initialUsername = state.lastUsername,
+            biometricSupported = state.biometricSupported,
+            initialBiometricEnabled = state.biometricEnabled,
+            biometricLoginUsername = state.biometricLoginUsername,
             loading = state.loading,
             errorMessage = state.errorMessage,
+            onSaveServerUrl = viewModel::updateServerUrl,
             onLogin = viewModel::login,
+            onBiometricLogin = viewModel::loginWithBiometrics,
+            onClearBiometricCredential = viewModel::clearBiometricCredential,
         )
+        return
+    }
+
+    if (state.isLocked) {
+        BiometricLockScreen(
+            displayName = state.currentUser?.displayName.orEmpty(),
+            username = state.currentUser?.username.orEmpty(),
+            onUnlocked = viewModel::unlockApp,
+            onSwitchAccount = {
+                if (state.pendingCount > 0) showLogoutConfirm = true
+                else viewModel.logout()
+            },
+        )
+        if (showLogoutConfirm) {
+            LogoutConfirmDialog(
+                pendingCount = state.pendingCount,
+                onConfirm = {
+                    showLogoutConfirm = false
+                    viewModel.logout()
+                },
+                onDismiss = { showLogoutConfirm = false },
+            )
+        }
         return
     }
 
@@ -161,8 +200,16 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                                 contentDescription = "Synchronisieren",
                             )
                         }
+                        if (state.biometricEnabled && state.biometricSupported) {
+                            IconButton(onClick = { viewModel.lockApp() }) {
+                                Icon(Icons.Default.Lock, contentDescription = "Sperren")
+                            }
+                        }
+                        IconButton(onClick = { showServerDialog = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Server konfigurieren")
+                        }
                         IconButton(onClick = { showPasswordDialog = true }) {
-                            Icon(Icons.Default.Key, contentDescription = "Passwort ändern")
+                            Icon(Icons.Default.Key, contentDescription = "Sicherheit & Passwort")
                         }
                         IconButton(onClick = {
                             if (state.pendingCount > 0) showLogoutConfirm = true
@@ -207,7 +254,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
             }
         },
         floatingActionButton = {
-            if (state.activeTab == AppTab.TODOS || state.activeTab == AppTab.NOTES) {
+            if (state.activeTab == AppTab.TODAY || state.activeTab == AppTab.TODOS || state.activeTab == AppTab.NOTES) {
                 FloatingActionButton(onClick = {
                     editingItem = null
                     showCreateDialog = true
@@ -218,6 +265,12 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
         },
         bottomBar = {
             NavigationBar {
+                NavigationBarItem(
+                    selected = state.activeTab == AppTab.TODAY,
+                    onClick = { viewModel.selectTab(AppTab.TODAY) },
+                    icon = { Icon(Icons.Default.Today, contentDescription = null) },
+                    label = { Text("Heute") },
+                )
                 NavigationBarItem(
                     selected = state.activeTab == AppTab.TODOS,
                     onClick = { viewModel.selectTab(AppTab.TODOS) },
@@ -253,10 +306,12 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                 .padding(padding),
         ) {
             when (state.activeTab) {
-                AppTab.TODOS, AppTab.NOTES -> ItemsScreen(
+                AppTab.TODAY, AppTab.TODOS, AppTab.NOTES -> ItemsScreen(
                     state = state,
                     onUpdateFilters = viewModel::updateFilters,
                     onToggleDone = viewModel::toggleTodoDone,
+                    onToggleFocus = viewModel::toggleFocus,
+                    onToggleSubtask = viewModel::toggleSubtask,
                     onOpenItem = {
                         editingItem = it
                         showCreateDialog = true
@@ -289,13 +344,14 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
         ItemEditorDialog(
             existing = if (openShareEditor) null else editingItem,
             defaultKind = defaultKind,
+            defaultFocus = !openShareEditor && editingItem == null && state.activeTab == AppTab.TODAY,
             sharePayload = state.pendingShare,
             categories = state.categories,
             users = state.users,
             currentUserId = state.currentUser?.id ?: -1,
             loading = state.loading,
             loadBitmap = viewModel::loadAttachmentBitmap,
-            onSave = { kind, title, body, done, priority, isShared, assigneeId, sharedUserIds, categoryIds, newImageUris ->
+            onSave = { kind, title, body, done, priority, isShared, isFocus, isParked, effort, assigneeId, sharedUserIds, categoryIds, subtasks, newImageUris ->
                 viewModel.saveItem(
                     existing = if (openShareEditor) null else editingItem,
                     kind = kind,
@@ -304,9 +360,13 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                     done = done,
                     priority = priority,
                     isShared = isShared,
+                    isFocus = isFocus,
+                    isParked = isParked,
+                    effort = effort,
                     assigneeId = assigneeId,
                     sharedUserIds = sharedUserIds,
                     categoryIds = categoryIds,
+                    subtasks = subtasks,
                     newImageUris = newImageUris,
                     onSuccess = {
                         showCreateDialog = false
@@ -335,9 +395,23 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
         )
     }
 
+    if (showServerDialog) {
+        ServerConfigDialog(
+            initialServerUrl = state.serverUrl,
+            onSave = { newUrl ->
+                showServerDialog = false
+                viewModel.updateServerUrl(newUrl)
+            },
+            onDismiss = { showServerDialog = false },
+        )
+    }
+
     if (showPasswordDialog) {
-        PasswordChangeDialog(
-            onSave = { cur, next ->
+        SecuritySettingsDialog(
+            biometricSupported = state.biometricSupported,
+            biometricEnabled = state.biometricEnabled,
+            onToggleBiometric = viewModel::setBiometricEnabled,
+            onSavePassword = { cur, next ->
                 viewModel.changeOwnPassword(cur, next) { showPasswordDialog = false }
             },
             onDismiss = { showPasswordDialog = false },
@@ -345,27 +419,108 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
     }
 
     if (showLogoutConfirm) {
-        AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
-            title = { Text("Ungespeicherte Offline-Änderungen") },
-            text = {
-                Text(
-                    "Es warten noch ${state.pendingCount} lokale Änderung(en) auf die Synchronisation. Beim Abmelden wird der lokale Cache gelöscht."
-                )
+        LogoutConfirmDialog(
+            pendingCount = state.pendingCount,
+            onConfirm = {
+                showLogoutConfirm = false
+                viewModel.logout()
             },
-            confirmButton = {
-                Button(onClick = {
-                    showLogoutConfirm = false
-                    viewModel.logout()
-                }) {
-                    Text("Trotzdem abmelden")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) {
-                    Text("Abbrechen")
-                }
-            },
+            onDismiss = { showLogoutConfirm = false },
         )
+    }
+}
+
+@Composable
+private fun LogoutConfirmDialog(
+    pendingCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ungespeicherte Offline-Änderungen") },
+        text = {
+            Text(
+                "Es warten noch $pendingCount lokale Änderung(en) auf die Synchronisation. Beim Abmelden wird der lokale Cache gelöscht."
+            )
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Text("Trotzdem abmelden")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen")
+            }
+        },
+    )
+}
+
+@Composable
+private fun BiometricLockScreen(
+    displayName: String,
+    username: String,
+    onUnlocked: () -> Unit,
+    onSwitchAccount: () -> Unit,
+) {
+    val context = LocalContext.current
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    fun triggerPrompt() {
+        errorText = null
+        BiometricHelper.authenticate(
+            context = context,
+            title = "GetItDone entsperren",
+            subtitle = if (username.isNotBlank()) "Angemeldet als @$username" else "Identität bestätigen",
+            onSuccess = onUnlocked,
+            onError = { msg -> errorText = msg },
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(150)
+        triggerPrompt()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Fingerprint,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(64.dp),
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("GetItDone", style = MaterialTheme.typography.headlineMedium)
+        if (displayName.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                "$displayName (@$username)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!errorText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                errorText.orEmpty(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(onClick = { triggerPrompt() }) {
+            Text("Mit Fingerabdruck entsperren")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = onSwitchAccount) {
+            Text("Anderes Konto / Abmelden")
+        }
     }
 }

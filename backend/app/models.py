@@ -17,6 +17,31 @@ class Priority(str, Enum):
     LOW = "low"
 
 
+class EffortLevel(str, Enum):
+    QUICK = "quick"
+    DEEP = "deep"
+
+
+class SubtaskInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    done: bool = False
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Teilschritt darf nicht leer sein.")
+        return cleaned
+
+
+class SubtaskOut(BaseModel):
+    id: int
+    title: str
+    done: bool
+    position: int
+
+
 class UserSummary(BaseModel):
     id: int
     username: str
@@ -116,9 +141,13 @@ class ItemCreateRequest(BaseModel):
     done: bool = False
     priority: Priority = Priority.MEDIUM
     is_shared: bool = False
+    is_focus: bool = False
+    is_parked: bool = False
+    effort: EffortLevel | None = None
     assignee_id: int | None = None
     shared_user_ids: list[int] = Field(default_factory=list)
     category_ids: list[int] = Field(default_factory=list)
+    subtasks: list[SubtaskInput] = Field(default_factory=list)
     client_uuid: str | None = Field(default=None, max_length=64)
 
     @field_validator("client_uuid")
@@ -145,10 +174,15 @@ class ItemUpdateRequest(BaseModel):
     done: bool | None = None
     priority: Priority | None = None
     is_shared: bool | None = None
+    is_focus: bool | None = None
+    is_parked: bool | None = None
+    effort: EffortLevel | None = None
+    clear_effort: bool = False
     assignee_id: int | None = None
     clear_assignee: bool = False
     shared_user_ids: list[int] | None = None
     category_ids: list[int] | None = None
+    subtasks: list[SubtaskInput] | None = None
 
 
 class ItemOut(BaseModel):
@@ -159,11 +193,15 @@ class ItemOut(BaseModel):
     done: bool
     priority: Priority
     is_shared: bool
+    is_focus: bool
+    is_parked: bool
+    effort: EffortLevel | None
     owner: UserSummary
     assignee: UserSummary | None
     shared_users: list[UserSummary]
     categories: list[CategoryOut]
     attachments: list[AttachmentOut]
+    subtasks: list[SubtaskOut]
     detected_urls: list[str]
     can_manage_sharing: bool
     client_uuid: str | None = None

@@ -35,7 +35,8 @@
             <span id="user-badge" class="badge badge-neutral"></span>
           </div>
           <nav class="nav-tabs" aria-label="Bereiche">
-            <button type="button" class="tab-btn active" data-tab="todos">Todos</button>
+            <button type="button" class="tab-btn active" data-tab="today">Heute</button>
+            <button type="button" class="tab-btn" data-tab="todos">Todos</button>
             <button type="button" class="tab-btn" data-tab="notes">Notizen</button>
             <button type="button" class="tab-btn" data-tab="categories">Kategorien</button>
             <button type="button" id="admin-tab-btn" class="tab-btn hidden" data-tab="admin">Benutzer</button>
@@ -72,6 +73,16 @@
                 <option value="medium">Mittel</option>
                 <option value="low">Niedrig</option>
               </select>
+              <select id="filter-effort" aria-label="Aufwand">
+                <option value="">Jeder Aufwand</option>
+                <option value="quick">&lt; 5 Min</option>
+                <option value="deep">Fokus nötig</option>
+              </select>
+              <select id="filter-parked" aria-label="Parkplatz">
+                <option value="active">Aktive Todos</option>
+                <option value="parked">Parkplatz (Irgendwann)</option>
+                <option value="all">Inkl. Parkplatz</option>
+              </select>
               <select id="filter-sort" aria-label="Sortierung">
                 <option value="priority">Sortierung: Priorität</option>
                 <option value="updated">Sortierung: Zuletzt geändert</option>
@@ -84,6 +95,7 @@
             </div>
           </div>
 
+          <div id="today-banner" class="focus-banner hidden"></div>
           <div id="items-list" class="items-grid"></div>
           <div id="items-empty" class="empty-state hidden">Keine Einträge gefunden.</div>
         </section>
@@ -190,6 +202,35 @@
           <textarea id="item-body" rows="6" placeholder="Text oder https://... URLs eingeben"></textarea>
         </label>
 
+        <div class="grid-2">
+          <label class="field">
+            <span>Aufwand</span>
+            <select id="item-effort">
+              <option value="">Standard</option>
+              <option value="quick">&lt; 5 Min</option>
+              <option value="deep">Fokus nötig</option>
+            </select>
+          </label>
+          <div id="item-focus-parked-wrap" class="stack-sm" style="justify-content: center;">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="item-is-focus" />
+              <span>Für Heute markieren (Fokus)</span>
+            </label>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="item-is-parked" />
+              <span>Auf Parkplatz (Irgendwann)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="item-subtasks-section" class="field">
+          <div class="modal-header">
+            <span>Teilschritte (Mikro-Schritte, Reintext)</span>
+            <button type="button" id="item-add-subtask-btn" class="btn btn-sm">+ Schritt</button>
+          </div>
+          <div id="item-subtasks-list" class="stack-sm"></div>
+        </div>
+
         <div class="field">
           <span>Kategorien</span>
           <div id="item-categories-picker" class="chips-picker"></div>
@@ -223,8 +264,12 @@
         </div>
 
         <div class="field">
-          <span>Bilder anhängen (PNG, JPEG, GIF, WebP)</span>
-          <input type="file" id="item-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple />
+          <span>Bilder anhängen (PNG, JPEG, GIF, WebP – auch per Strg+V einfügen oder hierher ziehen)</span>
+          <div id="item-image-dropzone" class="image-dropzone">
+            <input type="file" id="item-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple />
+            <div class="muted">Tipp: Screenshot oder kopiertes Bild im Dialog direkt mit Strg+V (⌘V) einfügen.</div>
+          </div>
+          <div id="item-pending-images" class="thumbs-row"></div>
           <div id="item-existing-images" class="thumbs-row"></div>
         </div>
 

@@ -16,9 +16,28 @@ from app.items_repo import (
     validate_category_ids,
     validate_user_ids,
 )
-from app.models import ItemCreateRequest, ItemKind, ItemOut, ItemUpdateRequest, Priority
+from app.models import (
+    EffortLevel,
+    ItemCreateRequest,
+    ItemKind,
+    ItemOut,
+    ItemUpdateRequest,
+    Priority,
+    SubtaskInput,
+)
 
 router = APIRouter(prefix="/api/items", tags=["items"])
+
+
+def _replace_subtasks(
+    conn: sqlite3.Connection, item_id: int, subtasks: list[SubtaskInput]
+) -> None:
+    conn.execute("DELETE FROM subtasks WHERE item_id = ?", (item_id,))
+    for idx, sub in enumerate(subtasks):
+        conn.execute(
+            "INSERT INTO subtasks (item_id, title, done, position) VALUES (?, ?, ?, ?)",
+            (item_id, sub.title, int(sub.done), idx),
+        )
 
 
 @router.get("", response_model=list[ItemOut])
@@ -26,6 +45,9 @@ def list_items(
     kind: ItemKind | None = None,
     scope: Literal["all", "mine", "assigned", "shared"] = "all",
     done: bool | None = None,
+    focus: bool | None = None,
+    parked: bool | None = None,
+    effort: EffortLevel | None = None,
     category_id: int | None = None,
     priority: Priority | None = None,
     q: str | None = Query(default=None, max_length=120),
@@ -64,6 +86,18 @@ def list_items(
     if done is not None:
         conditions.append("i.done = ?")
         params.append(int(done))
+
+    if focus is not None:
+        conditions.append("i.is_focus = ?")
+        params.append(int(focus))
+
+    if parked is not None:
+        conditions.append("i.is_parked = ?")
+        params.append(int(parked))
+
+    if effort is not None:
+        conditions.append("i.effort = ?")
+        params.append(effort.value)
 
     if priority is not None:
         conditions.append("i.priority = ?")
@@ -125,16 +159,20 @@ def create_item(
     category_ids = validate_category_ids(conn, payload.category_ids)
 
     now = utc_now_iso()
-    done_flag = int(payload.done) if payload.kind == ItemKind.TODO else 0
+    is_todo = payload.kind == ItemKind.TODO
+    done_flag = int(payload.done) if is_todo else 0
+    is_parked = bool(payload.is_parked) if is_todo else False
+    is_focus = (bool(payload.is_focus) and not is_parked) if is_todo else False
+    effort_val = payload.effort.value if payload.effort is not None else None
 
     try:
         cur = conn.execute(
             """
             INSERT INTO items (
-                kind, title, body, done, priority, is_shared,
+                kind, title, body, done, priority, is_shared, is_focus, is_parked, effort,
                 owner_id, assignee_id, client_uuid, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.kind.value,
@@ -143,6 +181,9 @@ def create_item(
                 done_flag,
                 payload.priority.value,
                 int(payload.is_shared),
+                int(is_focus),
+                int(is_parked),
+                effort_val,
                 user.id,
                 assignee_id,
                 payload.client_uuid,
@@ -172,6 +213,9 @@ def create_item(
             "INSERT OR IGNORE INTO item_categories (item_id, category_id) VALUES (?, ?)",
             (item_id, cid),
         )
+
+    if is_todo and payload.subtasks:
+        _replace_subtasks(conn, item_id, payload.subtasks)
 
     conn.commit()
     row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
@@ -228,6 +272,24 @@ def update_item(
         int(payload.is_shared) if payload.is_shared is not None else int(existing["is_shared"])
     )
 
+    is_todo = new_kind == ItemKind.TODO.value
+    new_is_parked = bool(existing["is_parked"]) if payload.is_parked is None else payload.is_parked
+    new_is_focus = bool(existing["is_focus"]) if payload.is_focus is None else payload.is_focus
+    if not is_todo:
+        new_is_parked = False
+        new_is_focus = False
+    elif payload.is_parked is True:
+        new_is_focus = False
+    elif payload.is_focus is True:
+        new_is_parked = False
+
+    if payload.clear_effort:
+        new_effort = None
+    elif payload.effort is not None:
+        new_effort = payload.effort.value
+    else:
+        new_effort = existing["effort"]
+
     if payload.clear_assignee:
         new_assignee_id = None
     elif payload.assignee_id is not None:
@@ -243,7 +305,8 @@ def update_item(
         """
         UPDATE items
         SET kind = ?, title = ?, body = ?, done = ?, priority = ?,
-            is_shared = ?, assignee_id = ?, updated_at = ?
+            is_shared = ?, is_focus = ?, is_parked = ?, effort = ?,
+            assignee_id = ?, updated_at = ?
         WHERE id = ?
         """,
         (
@@ -253,11 +316,19 @@ def update_item(
             new_done,
             new_priority,
             new_is_shared,
+            int(new_is_focus),
+            int(new_is_parked),
+            new_effort,
             new_assignee_id,
             now,
             item_id,
         ),
     )
+
+    if not is_todo:
+        conn.execute("DELETE FROM subtasks WHERE item_id = ?", (item_id,))
+    elif payload.subtasks is not None:
+        _replace_subtasks(conn, item_id, payload.subtasks)
 
     if payload.shared_user_ids is not None:
         owner_id = int(existing["owner_id"])

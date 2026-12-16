@@ -10,16 +10,20 @@ import androidx.lifecycle.viewModelScope
 import com.getitdone.app.data.ApiClient
 import com.getitdone.app.data.ApiException
 import com.getitdone.app.data.Attachment
+import com.getitdone.app.data.BiometricCredentialStore
 import com.getitdone.app.data.Category
+import com.getitdone.app.data.EffortLevel
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
 import com.getitdone.app.data.ItemScope
 import com.getitdone.app.data.ItemSort
 import com.getitdone.app.data.LocalDb
 import com.getitdone.app.data.NetworkMonitor
+import com.getitdone.app.data.ParkedFilter
 import com.getitdone.app.data.Priority
 import com.getitdone.app.data.SessionStore
 import com.getitdone.app.data.ShareImportPayload
+import com.getitdone.app.data.Subtask
 import com.getitdone.app.data.SyncEngine
 import com.getitdone.app.data.SyncResult
 import com.getitdone.app.data.UserAccount
@@ -35,6 +39,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class AppTab {
+    TODAY,
     TODOS,
     NOTES,
     CATEGORIES,
@@ -44,6 +49,10 @@ enum class AppTab {
 data class AppUiState(
     val initializing: Boolean = true,
     val loggedIn: Boolean = false,
+    val isLocked: Boolean = false,
+    val biometricSupported: Boolean = false,
+    val biometricEnabled: Boolean = false,
+    val biometricLoginUsername: String? = null,
     val isOnline: Boolean = true,
     val isSyncing: Boolean = false,
     val pendingCount: Int = 0,
@@ -51,7 +60,7 @@ data class AppUiState(
     val token: String = "",
     val lastUsername: String = "",
     val currentUser: UserAccount? = null,
-    val activeTab: AppTab = AppTab.TODOS,
+    val activeTab: AppTab = AppTab.TODAY,
     val items: List<Item> = emptyList(),
     val categories: List<Category> = emptyList(),
     val users: List<UserSummary> = emptyList(),
@@ -59,6 +68,8 @@ data class AppUiState(
     val filterScope: ItemScope = ItemScope.ALL,
     val filterCategoryId: Int? = null,
     val filterPriority: Priority? = null,
+    val filterEffort: EffortLevel? = null,
+    val filterParked: ParkedFilter = ParkedFilter.ACTIVE,
     val filterSort: ItemSort = ItemSort.PRIORITY,
     val filterQuery: String = "",
     val showDone: Boolean = true,
@@ -93,12 +104,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            val bioSupported = BiometricHelper.canUseBiometrics(application.applicationContext)
             val saved = store.sessionFlow.first()
             _uiState.update {
                 it.copy(
                     serverUrl = saved.serverUrl,
                     token = saved.token,
                     lastUsername = saved.lastUsername,
+                    biometricSupported = bioSupported,
+                    biometricEnabled = saved.biometricEnabled,
+                    biometricLoginUsername = saved.biometricCredential?.username,
                 )
             }
 
@@ -108,6 +123,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         initializing = false,
                         loggedIn = true,
+                        isLocked = saved.biometricEnabled && bioSupported,
                         currentUser = saved.cachedUser,
                     )
                 }
@@ -115,15 +131,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 verifySessionAndSync()
             } else if (saved.token.isNotBlank()) {
                 try {
-                    val user = api.fetchMe(saved.serverUrl, saved.token)
-                    store.updateCachedUser(user)
+                    val (refreshedToken, user) = try {
+                        api.refreshToken(saved.serverUrl, saved.token)
+                    } catch (e: ApiException) {
+                        if (e.statusCode == 404) {
+                            saved.token to api.fetchMe(saved.serverUrl, saved.token)
+                        } else {
+                            throw e
+                        }
+                    }
+                    store.saveSession(saved.serverUrl, refreshedToken, user)
                     _uiState.update {
-                        it.copy(initializing = false, loggedIn = true, currentUser = user)
+                        it.copy(
+                            initializing = false,
+                            loggedIn = true,
+                            isLocked = saved.biometricEnabled && bioSupported,
+                            token = refreshedToken,
+                            currentUser = user,
+                        )
                     }
                     syncNow(silent = true)
+                } catch (e: ApiException) {
+                    if (e.statusCode == 401) {
+                        store.clearToken()
+                        _uiState.update { it.copy(initializing = false, loggedIn = false, token = "") }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                initializing = false,
+                                loggedIn = false,
+                                toastMessage = e.message,
+                            )
+                        }
+                    }
                 } catch (_: Exception) {
-                    store.clearToken()
-                    _uiState.update { it.copy(initializing = false, loggedIn = false, token = "") }
+                    _uiState.update { it.copy(initializing = false, loggedIn = false) }
                 }
             } else {
                 _uiState.update { it.copy(initializing = false) }
@@ -142,9 +184,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!state.loggedIn || !state.isOnline) return
         viewModelScope.launch {
             try {
-                val user = api.fetchMe(state.serverUrl, state.token)
-                store.updateCachedUser(user)
-                _uiState.update { it.copy(currentUser = user) }
+                val (refreshedToken, user) = try {
+                    api.refreshToken(state.serverUrl, state.token)
+                } catch (e: ApiException) {
+                    if (e.statusCode == 404) {
+                        state.token to api.fetchMe(state.serverUrl, state.token)
+                    } else {
+                        throw e
+                    }
+                }
+                store.saveSession(state.serverUrl, refreshedToken, user)
+                _uiState.update { it.copy(token = refreshedToken, currentUser = user) }
                 syncNow(silent = true)
             } catch (e: ApiException) {
                 if (e.statusCode == 401) {
@@ -179,7 +229,93 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(toastMessage = null) }
     }
 
-    fun login(serverUrl: String, username: String, password: String) {
+    fun unlockApp() {
+        _uiState.update { it.copy(isLocked = false) }
+    }
+
+    fun lockApp() {
+        val state = _uiState.value
+        if (state.loggedIn && state.biometricEnabled && state.biometricSupported) {
+            _uiState.update { it.copy(isLocked = true) }
+        }
+    }
+
+    fun updateServerUrl(serverUrl: String) {
+        val cleaned = serverUrl.trim().trimEnd('/')
+        if (!cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
+            _uiState.update { it.copy(errorMessage = "Server-URL muss mit http:// oder https:// beginnen.") }
+            return
+        }
+        viewModelScope.launch {
+            store.saveServerUrl(cleaned)
+            _uiState.update {
+                it.copy(
+                    serverUrl = cleaned,
+                    errorMessage = null,
+                    toastMessage = "Server-URL gespeichert.",
+                )
+            }
+        }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setBiometricEnabled(enabled)
+            _uiState.update {
+                it.copy(
+                    biometricEnabled = enabled,
+                    biometricLoginUsername = if (enabled) it.biometricLoginUsername else null,
+                )
+            }
+        }
+    }
+
+    fun clearBiometricCredential() {
+        viewModelScope.launch {
+            store.clearBiometricCredential()
+            _uiState.update { it.copy(biometricLoginUsername = null) }
+        }
+    }
+
+    fun loginWithBiometrics() {
+        viewModelScope.launch {
+            val saved = store.sessionFlow.first()
+            val cred = saved.biometricCredential
+            if (cred == null) {
+                _uiState.update {
+                    it.copy(
+                        biometricLoginUsername = null,
+                        errorMessage = "Keine gespeicherte Fingerabdruck-Anmeldung vorhanden.",
+                    )
+                }
+                return@launch
+            }
+            val password = BiometricCredentialStore.decrypt(cred.ivB64, cred.cipherB64)
+            if (password == null) {
+                store.clearBiometricCredential()
+                _uiState.update {
+                    it.copy(
+                        biometricLoginUsername = null,
+                        errorMessage = "Gespeicherte Anmeldung ungültig. Bitte einmal mit Passwort anmelden.",
+                    )
+                }
+                return@launch
+            }
+            loginInternal(cred.serverUrl, cred.username, password, enableBiometrics = true)
+        }
+    }
+
+    fun login(username: String, password: String, enableBiometrics: Boolean) {
+        val serverUrl = _uiState.value.serverUrl
+        loginInternal(serverUrl, username, password, enableBiometrics)
+    }
+
+    private fun loginInternal(
+        serverUrl: String,
+        username: String,
+        password: String,
+        enableBiometrics: Boolean,
+    ) {
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true, errorMessage = null) }
             try {
@@ -191,20 +327,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     imageMemoryCache.clear()
                 }
                 store.saveSession(cleanedUrl, token, user)
+                store.setBiometricEnabled(enableBiometrics)
+                if (enableBiometrics) {
+                    store.saveBiometricCredential(cleanedUrl, user.username, password)
+                } else {
+                    store.clearBiometricCredential()
+                }
                 _uiState.update {
                     it.copy(
                         loading = false,
                         loggedIn = true,
+                        isLocked = false,
+                        biometricEnabled = enableBiometrics,
+                        biometricLoginUsername = if (enableBiometrics) user.username else null,
                         serverUrl = cleanedUrl,
                         token = token,
                         lastUsername = user.username,
                         currentUser = user,
-                        activeTab = AppTab.TODOS,
+                        activeTab = AppTab.TODAY,
                         filterSort = ItemSort.PRIORITY,
                     )
                 }
                 reloadFromLocalDb()
                 syncNow(silent = true)
+            } catch (e: ApiException) {
+                if (e.statusCode == 401) {
+                    store.clearBiometricCredential()
+                    _uiState.update {
+                        it.copy(
+                            loading = false,
+                            biometricLoginUsername = null,
+                            errorMessage = e.message,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(loading = false, errorMessage = e.message)
+                    }
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(loading = false, errorMessage = e.message ?: "Anmeldung fehlgeschlagen.")
@@ -221,6 +381,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     loggedIn = false,
+                    isLocked = false,
                     token = "",
                     currentUser = null,
                     pendingCount = 0,
@@ -234,11 +395,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: AppTab) {
-        val defaultSort = if (tab == AppTab.TODOS) ItemSort.PRIORITY else ItemSort.UPDATED
+        val defaultSort = if (tab == AppTab.TODAY || tab == AppTab.TODOS) ItemSort.PRIORITY else ItemSort.UPDATED
         _uiState.update { it.copy(activeTab = tab, filterSort = defaultSort) }
         reloadFromLocalDb()
         when (tab) {
-            AppTab.TODOS, AppTab.NOTES, AppTab.CATEGORIES -> syncNow(silent = true)
+            AppTab.TODAY, AppTab.TODOS, AppTab.NOTES, AppTab.CATEGORIES -> syncNow(silent = true)
             AppTab.ADMIN -> refreshAdminUsers()
         }
     }
@@ -247,6 +408,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         scope: ItemScope? = null,
         categoryId: Int? = _uiState.value.filterCategoryId,
         priority: Priority? = _uiState.value.filterPriority,
+        effort: EffortLevel? = _uiState.value.filterEffort,
+        parked: ParkedFilter? = null,
         sort: ItemSort? = null,
         query: String? = null,
         showDone: Boolean? = null,
@@ -256,6 +419,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 filterScope = scope ?: state.filterScope,
                 filterCategoryId = categoryId,
                 filterPriority = priority,
+                filterEffort = effort,
+                filterParked = parked ?: state.filterParked,
                 filterSort = sort ?: state.filterSort,
                 filterQuery = query ?: state.filterQuery,
                 showDone = showDone ?: state.showDone,
@@ -312,6 +477,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun reloadFromLocalDb() {
         val state = _uiState.value
         val userId = state.currentUser?.id ?: return
+        val isToday = state.activeTab == AppTab.TODAY
         val kind = if (state.activeTab == AppTab.NOTES) ItemKind.NOTE else ItemKind.TODO
         val items = localDb.queryCachedItems(
             kind = kind,
@@ -320,8 +486,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             categoryId = state.filterCategoryId,
             priority = state.filterPriority,
             query = state.filterQuery,
-            showDone = state.showDone,
+            showDone = if (isToday) false else state.showDone,
             sort = state.filterSort,
+            onlyFocus = isToday,
+            parkedFilter = if (isToday) ParkedFilter.ACTIVE else state.filterParked,
+            effortFilter = state.filterEffort,
         )
         val categories = localDb.getCachedCategories()
         val users = localDb.getCachedUsers()
@@ -356,6 +525,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleFocus(item: Item) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueToggleFocus(item)
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun toggleSubtask(item: Item, index: Int) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueToggleSubtask(item, index)
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
     fun saveItem(
         existing: Item?,
         kind: ItemKind,
@@ -364,9 +553,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         done: Boolean,
         priority: Priority,
         isShared: Boolean,
+        isFocus: Boolean,
+        isParked: Boolean,
+        effort: EffortLevel?,
         assigneeId: Int?,
         sharedUserIds: List<Int>,
         categoryIds: List<Int>,
+        subtasks: List<Subtask>,
         newImageUris: List<Uri>,
         onSuccess: () -> Unit,
     ) {
@@ -393,9 +586,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             done = done,
                             priority = priority,
                             isShared = isShared,
+                            isFocus = isFocus,
+                            isParked = isParked,
+                            effort = effort,
                             assignee = assignee,
                             sharedUsers = sharedUsers,
                             categories = categories,
+                            subtasks = subtasks,
                         )
                     } else {
                         localDb.enqueueUpdateItem(
@@ -406,9 +603,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             done = done,
                             priority = priority,
                             isShared = isShared,
+                            isFocus = isFocus,
+                            isParked = isParked,
+                            effort = effort,
                             assignee = assignee,
                             sharedUsers = sharedUsers,
                             categories = categories,
+                            subtasks = subtasks,
                         )
                     }
 
@@ -417,12 +618,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val targetTab = if (kind == ItemKind.TODO) AppTab.TODOS else AppTab.NOTES
+                val targetTab = when {
+                    kind == ItemKind.NOTE -> AppTab.NOTES
+                    state.activeTab == AppTab.TODAY && isFocus && !isParked -> AppTab.TODAY
+                    else -> AppTab.TODOS
+                }
                 _uiState.update {
                     it.copy(
                         loading = false,
                         activeTab = targetTab,
-                        filterSort = if (targetTab == AppTab.TODOS) ItemSort.PRIORITY else ItemSort.UPDATED,
+                        filterSort = if (targetTab == AppTab.NOTES) ItemSort.UPDATED else ItemSort.PRIORITY,
                         toastMessage = if (it.isOnline) "Gespeichert." else "Offline gespeichert – wird synchronisiert.",
                     )
                 }
@@ -568,6 +773,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 api.changePassword(state.serverUrl, state.token, currentPw, newPw)
+                val currentUsername = state.currentUser?.username
+                if (state.biometricEnabled && currentUsername != null &&
+                    state.biometricLoginUsername == currentUsername
+                ) {
+                    store.saveBiometricCredential(state.serverUrl, currentUsername, newPw)
+                }
                 _uiState.update { it.copy(toastMessage = "Passwort geändert.") }
                 onSuccess()
             } catch (e: Exception) {

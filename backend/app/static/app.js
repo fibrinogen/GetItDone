@@ -6,17 +6,23 @@
     medium: "Mittel",
     low: "Niedrig",
   };
+  const EFFORT_LABELS = {
+    quick: "< 5 Min",
+    deep: "Fokus nötig",
+  };
   const URL_RE = /(https?:\/\/[^\s<>"']+)/gi;
 
   const state = {
     token: localStorage.getItem(TOKEN_KEY) || "",
     user: null,
-    activeTab: "todos",
+    activeTab: "today",
     items: [],
     categories: [],
     users: [],
     adminUsers: [],
     editingItem: null,
+    pendingFiles: [],
+    pendingObjectUrls: [],
   };
 
   const el = (id) => document.getElementById(id);
@@ -95,7 +101,10 @@
       return;
     }
     try {
-      state.user = await api("/api/auth/me");
+      const refreshed = await api("/api/auth/refresh", { method: "POST" });
+      state.token = refreshed.token;
+      state.user = refreshed.user;
+      localStorage.setItem(TOKEN_KEY, refreshed.token);
       await enterMainView();
     } catch {
       clearSession();
@@ -138,7 +147,8 @@
   }
 
   async function loadItems() {
-    const isTodos = state.activeTab === "todos";
+    const isToday = state.activeTab === "today";
+    const isTodos = state.activeTab === "todos" || isToday;
     const params = new URLSearchParams();
     params.set("kind", isTodos ? "todo" : "note");
     params.set("scope", el("filter-scope").value);
@@ -150,11 +160,23 @@
     const prio = el("filter-priority").value;
     if (prio) params.set("priority", prio);
 
+    const effort = el("filter-effort").value;
+    if (effort) params.set("effort", effort);
+
     const q = el("filter-query").value.trim();
     if (q) params.set("q", q);
 
-    if (isTodos && !el("filter-show-done").checked) {
+    if (isToday) {
+      params.set("focus", "true");
+      params.set("parked", "false");
       params.set("done", "false");
+    } else if (isTodos) {
+      const parkedMode = el("filter-parked").value;
+      if (parkedMode === "active") params.set("parked", "false");
+      else if (parkedMode === "parked") params.set("parked", "true");
+      if (!el("filter-show-done").checked) {
+        params.set("done", "false");
+      }
     }
 
     state.items = await api(`/api/items?${params.toString()}`);
@@ -167,16 +189,19 @@
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
 
-    const isItemTab = tab === "todos" || tab === "notes";
+    const isItemTab = tab === "today" || tab === "todos" || tab === "notes";
     el("tab-items").classList.toggle("hidden", !isItemTab);
     el("tab-categories").classList.toggle("hidden", tab !== "categories");
     el("tab-admin").classList.toggle("hidden", tab !== "admin");
     el("tab-account").classList.toggle("hidden", tab !== "account");
 
     if (isItemTab) {
-      const isTodos = tab === "todos";
-      el("show-done-wrap").classList.toggle("hidden", !isTodos);
-      el("filter-sort").value = isTodos ? "priority" : "updated";
+      const isToday = tab === "today";
+      const isTodoKind = tab === "todos" || isToday;
+      el("show-done-wrap").classList.toggle("hidden", tab !== "todos");
+      el("filter-parked").classList.toggle("hidden", tab !== "todos");
+      el("filter-effort").classList.toggle("hidden", !isTodoKind);
+      el("filter-sort").value = isTodoKind ? "priority" : "updated";
       loadItems().catch((err) => showToast(err.message));
     } else if (tab === "categories") {
       loadCategories().catch((err) => showToast(err.message));
@@ -186,6 +211,17 @@
   }
 
   function renderItems() {
+    const banner = el("today-banner");
+    if (state.activeTab === "today") {
+      banner.classList.remove("hidden");
+      const count = state.items.length;
+      banner.textContent = count > 3
+        ? `Fokus heute: ${count} Aufgaben aktiv – Tipp: Maximal 3 gleichzeitig halten den Kopf frei.`
+        : `Fokus heute: ${count} / 3 Aufgaben ausgewählt. Nur das Wesentliche im Blick.`;
+    } else {
+      banner.classList.add("hidden");
+    }
+
     const list = el("items-list");
     const empty = el("items-empty");
     list.innerHTML = "";
@@ -226,6 +262,26 @@
       titleWrap.appendChild(titleEl);
       header.appendChild(titleWrap);
 
+      if (item.kind === "todo") {
+        const focusBtn = document.createElement("button");
+        focusBtn.type = "button";
+        focusBtn.className = "btn btn-sm";
+        focusBtn.textContent = item.is_focus ? "Heute ★" : "Heute";
+        focusBtn.title = "Für Heute (Fokus) umschalten";
+        focusBtn.addEventListener("click", async () => {
+          try {
+            await api(`/api/items/${item.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ is_focus: !item.is_focus }),
+            });
+            await loadItems();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        header.appendChild(focusBtn);
+      }
+
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "btn btn-sm";
@@ -241,6 +297,39 @@
         card.appendChild(bodyEl);
       }
 
+      if (item.kind === "todo" && item.subtasks && item.subtasks.length > 0) {
+        const subBox = document.createElement("div");
+        subBox.className = "subtasks-box";
+        item.subtasks.forEach((sub, idx) => {
+          const row = document.createElement("label");
+          row.className = `subtask-row${sub.done ? " is-done" : ""}`;
+          const scb = document.createElement("input");
+          scb.type = "checkbox";
+          scb.checked = sub.done;
+          scb.addEventListener("change", async () => {
+            const nextSubtasks = item.subtasks.map((s, i) => ({
+              title: s.title,
+              done: i === idx ? scb.checked : s.done,
+            }));
+            try {
+              await api(`/api/items/${item.id}`, {
+                method: "PATCH",
+                body: JSON.stringify({ subtasks: nextSubtasks }),
+              });
+              await loadItems();
+            } catch (err) {
+              scb.checked = !scb.checked;
+              showToast(err.message);
+            }
+          });
+          const stxt = document.createElement("span");
+          stxt.textContent = sub.title;
+          row.append(scb, stxt);
+          subBox.appendChild(row);
+        });
+        card.appendChild(subBox);
+      }
+
       const badges = document.createElement("div");
       badges.className = "badges-row";
 
@@ -248,6 +337,35 @@
       prioBadge.className = `badge badge-${item.priority}`;
       prioBadge.textContent = PRIORITY_LABELS[item.priority] || item.priority;
       badges.appendChild(prioBadge);
+
+      if (item.is_focus) {
+        const fb = document.createElement("span");
+        fb.className = "badge badge-focus";
+        fb.textContent = "Heute";
+        badges.appendChild(fb);
+      }
+
+      if (item.is_parked) {
+        const pb = document.createElement("span");
+        pb.className = "badge badge-parked";
+        pb.textContent = "Parkplatz";
+        badges.appendChild(pb);
+      }
+
+      if (item.effort) {
+        const eb = document.createElement("span");
+        eb.className = `badge badge-${item.effort}`;
+        eb.textContent = EFFORT_LABELS[item.effort] || item.effort;
+        badges.appendChild(eb);
+      }
+
+      if (item.subtasks && item.subtasks.length > 0) {
+        const doneCount = item.subtasks.filter((s) => s.done).length;
+        const sb = document.createElement("span");
+        sb.className = "badge badge-neutral";
+        sb.textContent = `${doneCount}/${item.subtasks.length} Schritte`;
+        badges.appendChild(sb);
+      }
 
       for (const cat of item.categories) {
         const cb = document.createElement("span");
@@ -310,8 +428,34 @@
     el("image-modal").showModal();
   }
 
+  function addSubtaskEditorRow(title = "", done = false) {
+    const list = el("item-subtasks-list");
+    const row = document.createElement("div");
+    row.className = "subtask-edit-row";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = done;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 200;
+    input.placeholder = "Kleiner nächster Schritt...";
+    input.value = title;
+
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "btn btn-sm";
+    rm.textContent = "×";
+    rm.addEventListener("click", () => row.remove());
+
+    row.append(cb, input, rm);
+    list.appendChild(row);
+  }
+
   function openItemModal(item = null) {
     state.editingItem = item;
+    clearPendingFiles();
     el("item-form-error").classList.add("hidden");
     el("item-image-files").value = "";
 
@@ -323,6 +467,16 @@
     el("item-body").value = item ? item.body : "";
     el("item-done").checked = item ? item.done : false;
     el("item-is-shared").checked = item ? item.is_shared : false;
+    el("item-effort").value = item?.effort || "";
+    el("item-is-focus").checked = item ? item.is_focus : (isNew && state.activeTab === "today");
+    el("item-is-parked").checked = item ? item.is_parked : false;
+
+    el("item-subtasks-list").innerHTML = "";
+    if (item && item.subtasks) {
+      for (const sub of item.subtasks) {
+        addSubtaskEditorRow(sub.title, sub.done);
+      }
+    }
 
     const canShare = !item || item.can_manage_sharing;
     el("item-sharing-section").classList.toggle("hidden", !canShare);
@@ -381,6 +535,67 @@
   function updateKindVisibility() {
     const isTodo = el("item-kind").value === "todo";
     el("item-done-wrap").classList.toggle("hidden", !isTodo);
+    el("item-focus-parked-wrap").classList.toggle("hidden", !isTodo);
+    el("item-subtasks-section").classList.toggle("hidden", !isTodo);
+  }
+
+  function clearPendingFiles() {
+    for (const url of state.pendingObjectUrls) {
+      URL.revokeObjectURL(url);
+    }
+    state.pendingFiles = [];
+    state.pendingObjectUrls = [];
+    renderPendingImages();
+  }
+
+  function addImageFiles(fileList) {
+    const allowed = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+    let added = 0;
+    for (const rawFile of fileList) {
+      if (!rawFile || (!rawFile.type.startsWith("image/") && !allowed.has(rawFile.type))) {
+        continue;
+      }
+      const file = rawFile.name
+        ? rawFile
+        : new File([rawFile], `pasted-${Date.now()}.${rawFile.type.split("/")[1] || "png"}`, {
+            type: rawFile.type || "image/png",
+          });
+      state.pendingFiles.push(file);
+      state.pendingObjectUrls.push(URL.createObjectURL(file));
+      added += 1;
+    }
+    if (added > 0) {
+      renderPendingImages();
+    }
+    return added;
+  }
+
+  function renderPendingImages() {
+    const container = el("item-pending-images");
+    container.innerHTML = "";
+    state.pendingFiles.forEach((file, idx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "thumb-wrap";
+      const img = document.createElement("img");
+      img.src = state.pendingObjectUrls[idx];
+      img.alt = file.name || "Eingefügtes Bild";
+      img.title = `${file.name} (noch nicht hochgeladen)`;
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "thumb-del";
+      delBtn.textContent = "×";
+      delBtn.title = "Auswahl entfernen";
+      delBtn.addEventListener("click", () => {
+        URL.revokeObjectURL(state.pendingObjectUrls[idx]);
+        state.pendingFiles.splice(idx, 1);
+        state.pendingObjectUrls.splice(idx, 1);
+        renderPendingImages();
+      });
+
+      wrap.append(img, delBtn);
+      container.appendChild(wrap);
+    });
   }
 
   function renderModalImages(attachments) {
@@ -553,7 +768,7 @@
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  ["filter-scope", "filter-category", "filter-priority", "filter-sort", "filter-show-done"].forEach(
+  ["filter-scope", "filter-category", "filter-priority", "filter-effort", "filter-parked", "filter-sort", "filter-show-done"].forEach(
     (id) => el(id).addEventListener("change", () => loadItems().catch((e) => showToast(e.message)))
   );
 
@@ -564,10 +779,72 @@
   });
 
   el("new-item-btn").addEventListener("click", () => openItemModal(null));
+  el("item-add-subtask-btn").addEventListener("click", () => addSubtaskEditorRow("", false));
+  el("item-is-focus").addEventListener("change", () => {
+    if (el("item-is-focus").checked) el("item-is-parked").checked = false;
+  });
+  el("item-is-parked").addEventListener("change", () => {
+    if (el("item-is-parked").checked) el("item-is-focus").checked = false;
+  });
   el("item-kind").addEventListener("change", updateKindVisibility);
-  el("item-modal-close").addEventListener("click", () => el("item-modal").close());
-  el("item-cancel-btn").addEventListener("click", () => el("item-modal").close());
+  el("item-modal-close").addEventListener("click", () => {
+    clearPendingFiles();
+    el("item-modal").close();
+  });
+  el("item-cancel-btn").addEventListener("click", () => {
+    clearPendingFiles();
+    el("item-modal").close();
+  });
   el("image-modal-close").addEventListener("click", () => el("image-modal").close());
+
+  el("item-image-files").addEventListener("change", (e) => {
+    addImageFiles(Array.from(e.target.files || []));
+    el("item-image-files").value = "";
+  });
+
+  el("item-modal").addEventListener("paste", (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const pastedImages = [];
+    if (dt.items) {
+      for (const item of dt.items) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) pastedImages.push(f);
+        }
+      }
+    }
+    if (pastedImages.length === 0 && dt.files) {
+      for (const f of dt.files) {
+        if (f.type.startsWith("image/")) pastedImages.push(f);
+      }
+    }
+    if (pastedImages.length > 0) {
+      const added = addImageFiles(pastedImages);
+      if (added > 0) {
+        if (!dt.getData("text/plain")) {
+          e.preventDefault();
+        }
+        showToast(`${added} Bild(er) aus Zwischenablage übernommen.`);
+      }
+    }
+  });
+
+  const dropzone = el("item-image-dropzone");
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("is-dragover");
+  });
+  dropzone.addEventListener("dragleave", () => {
+    dropzone.classList.remove("is-dragover");
+  });
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("is-dragover");
+    if (e.dataTransfer?.files?.length) {
+      addImageFiles(Array.from(e.dataTransfer.files));
+    }
+  });
 
   el("item-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -580,18 +857,31 @@
     const assigneeVal = el("item-assignee").value;
     const assigneeId = assigneeVal ? Number(assigneeVal) : null;
 
+    const effortVal = el("item-effort").value || null;
+    const subtasks = Array.from(el("item-subtasks-list").querySelectorAll(".subtask-edit-row"))
+      .map((row) => ({
+        done: row.querySelector('input[type="checkbox"]').checked,
+        title: row.querySelector('input[type="text"]').value.trim(),
+      }))
+      .filter((s) => s.title.length > 0);
+
     const payload = {
       kind: el("item-kind").value,
       title: el("item-title").value.trim(),
       body: el("item-body").value,
       priority: el("item-priority").value,
       done: el("item-done").checked,
+      is_focus: el("item-is-focus").checked,
+      is_parked: el("item-is-parked").checked,
+      effort: effortVal,
+      subtasks,
       category_ids: categoryIds,
       assignee_id: assigneeId,
     };
 
     if (state.editingItem) {
       payload.clear_assignee = assigneeId === null;
+      payload.clear_effort = effortVal === null;
       if (state.editingItem.can_manage_sharing) {
         payload.is_shared = el("item-is-shared").checked;
         payload.shared_user_ids = Array.from(
@@ -616,16 +906,16 @@
             body: JSON.stringify(payload),
           });
 
-      const files = el("item-image-files").files;
-      for (const file of files) {
+      for (const file of state.pendingFiles) {
         const fd = new FormData();
-        fd.append("file", file);
+        fd.append("file", file, file.name || "pasted-image.png");
         await api(`/api/items/${saved.id}/images`, {
           method: "POST",
           body: fd,
         });
       }
 
+      clearPendingFiles();
       el("item-modal").close();
       await loadItems();
       showToast("Gespeichert.");

@@ -9,9 +9,11 @@ from app.auth import AuthUser
 from app.models import (
     AttachmentOut,
     CategoryOut,
+    EffortLevel,
     ItemKind,
     ItemOut,
     Priority,
+    SubtaskOut,
     UserSummary,
 )
 from app.urls import extract_urls
@@ -190,6 +192,26 @@ def hydrate_items(
             )
         )
 
+    subtask_rows = conn.execute(
+        f"""
+        SELECT id, item_id, title, done, position
+        FROM subtasks
+        WHERE item_id IN ({placeholders})
+        ORDER BY position ASC, id ASC
+        """,
+        item_ids,
+    ).fetchall()
+    subtasks_by_item: dict[int, list[SubtaskOut]] = defaultdict(list)
+    for row in subtask_rows:
+        subtasks_by_item[int(row["item_id"])].append(
+            SubtaskOut(
+                id=int(row["id"]),
+                title=str(row["title"]),
+                done=bool(row["done"]),
+                position=int(row["position"]),
+            )
+        )
+
     result: list[ItemOut] = []
     for row in item_rows:
         item_id = int(row["id"])
@@ -207,6 +229,9 @@ def hydrate_items(
                 done=bool(row["done"]),
                 priority=Priority(str(row["priority"])),
                 is_shared=bool(row["is_shared"]),
+                is_focus=bool(row["is_focus"]),
+                is_parked=bool(row["is_parked"]),
+                effort=EffortLevel(str(row["effort"])) if row["effort"] is not None else None,
                 owner=users_by_id[owner_id],
                 assignee=users_by_id.get(assignee_id) if assignee_id is not None else None,
                 shared_users=[
@@ -216,6 +241,7 @@ def hydrate_items(
                 ],
                 categories=categories_by_item.get(item_id, []),
                 attachments=attachments_by_item.get(item_id, []),
+                subtasks=subtasks_by_item.get(item_id, []),
                 detected_urls=extract_urls(title, body),
                 can_manage_sharing=(owner_id == current_user.id or current_user.is_admin),
                 client_uuid=str(row["client_uuid"]) if row["client_uuid"] is not None else None,

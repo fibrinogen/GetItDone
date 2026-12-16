@@ -278,3 +278,93 @@ def test_create_item_client_uuid_is_idempotent_per_owner(client: TestClient) -> 
     other = client.post("/api/items", headers=_auth_header(admin_token), json=payload)
     assert other.status_code == 201
     assert other.json()["id"] != first.json()["id"]
+
+
+def test_refresh_token_extends_session(client: TestClient) -> None:
+    admin_token, _ = _login(client, "admin", "admin-password-123")
+    res = client.post("/api/auth/refresh", headers=_auth_header(admin_token))
+    assert res.status_code == 200
+    data = res.json()
+    assert data["user"]["username"] == "admin"
+    assert isinstance(data["token"], str) and len(data["token"]) > 10
+    assert (
+        client.get("/api/auth/me", headers=_auth_header(data["token"])).status_code == 200
+    )
+
+
+def test_focus_parked_effort_and_subtasks(client: TestClient) -> None:
+    admin_token, _ = _login(client, "admin", "admin-password-123")
+
+    focus_todo = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={
+            "kind": "todo",
+            "title": "Steuererklärung starten",
+            "priority": "high",
+            "is_focus": True,
+            "effort": "deep",
+            "subtasks": [
+                {"title": "Belege sammeln", "done": True},
+                {"title": "Formular öffnen", "done": False},
+            ],
+        },
+    ).json()
+    assert focus_todo["is_focus"] is True
+    assert focus_todo["is_parked"] is False
+    assert focus_todo["effort"] == "deep"
+    assert [s["title"] for s in focus_todo["subtasks"]] == [
+        "Belege sammeln",
+        "Formular öffnen",
+    ]
+    assert [s["done"] for s in focus_todo["subtasks"]] == [True, False]
+
+    parked_todo = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={
+            "kind": "todo",
+            "title": "Keller irgendwann streichen",
+            "is_focus": True,
+            "is_parked": True,
+            "effort": "quick",
+        },
+    ).json()
+    # Parking overrides focus so parked items never clutter Heute
+    assert parked_todo["is_parked"] is True
+    assert parked_todo["is_focus"] is False
+
+    # Filter focus=true, parked=false, effort=quick
+    focus_list = client.get(
+        "/api/items?kind=todo&focus=true&done=false",
+        headers=_auth_header(admin_token),
+    ).json()
+    assert [i["id"] for i in focus_list] == [focus_todo["id"]]
+
+    parked_list = client.get(
+        "/api/items?kind=todo&parked=true",
+        headers=_auth_header(admin_token),
+    ).json()
+    assert [i["id"] for i in parked_list] == [parked_todo["id"]]
+
+    quick_list = client.get(
+        "/api/items?kind=todo&effort=quick",
+        headers=_auth_header(admin_token),
+    ).json()
+    assert [i["id"] for i in quick_list] == [parked_todo["id"]]
+
+    # Unpark via is_focus=True and clear effort + update subtasks
+    updated = client.patch(
+        f"/api/items/{parked_todo['id']}",
+        headers=_auth_header(admin_token),
+        json={
+            "is_focus": True,
+            "clear_effort": True,
+            "subtasks": [{"title": "Farbe kaufen", "done": False}],
+        },
+    ).json()
+    assert updated["is_focus"] is True
+    assert updated["is_parked"] is False
+    assert updated["effort"] is None
+    assert len(updated["subtasks"]) == 1
+    assert updated["subtasks"][0]["title"] == "Farbe kaufen"

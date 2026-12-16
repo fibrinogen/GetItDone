@@ -46,7 +46,7 @@ def load_settings() -> Settings:
     uploads_dir.mkdir(parents=True, exist_ok=True)
 
     max_mb = max(1, int(os.getenv("GETITDONE_MAX_UPLOAD_MB", "10")))
-    ttl_days = max(1, int(os.getenv("GETITDONE_TOKEN_TTL_DAYS", "30")))
+    ttl_days = max(1, int(os.getenv("GETITDONE_TOKEN_TTL_DAYS", "180")))
 
     return Settings(
         data_dir=data_dir,

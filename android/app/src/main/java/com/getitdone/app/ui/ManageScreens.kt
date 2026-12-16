@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.getitdone.app.data.Category
 import com.getitdone.app.data.UserAccount
@@ -148,12 +148,10 @@ fun AdminUsersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
+                PasswordTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Initiales Passwort (mind. 6 Zeichen)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
+                    label = "Initiales Passwort (mind. 6 Zeichen)",
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,8 +201,11 @@ fun AdminUsersScreen(
 }
 
 @Composable
-fun PasswordChangeDialog(
-    onSave: (currentPassword: String, newPassword: String) -> Unit,
+fun SecuritySettingsDialog(
+    biometricSupported: Boolean,
+    biometricEnabled: Boolean,
+    onToggleBiometric: (Boolean) -> Unit,
+    onSavePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var currentPw by remember { mutableStateOf("") }
@@ -212,36 +213,52 @@ fun PasswordChangeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Passwort ändern") },
+        title = { Text("Sicherheit & Passwort") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (biometricSupported) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Fingerabdruck-Entsperrung", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Anmeldung bleibt gespeichert; Entsperren beim App-Start per Fingerabdruck",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(
+                            checked = biometricEnabled,
+                            onCheckedChange = onToggleBiometric,
+                        )
+                    }
+                }
+                Text("Passwort ändern", style = MaterialTheme.typography.titleSmall)
+                PasswordTextField(
                     value = currentPw,
                     onValueChange = { currentPw = it },
-                    label = { Text("Aktuelles Passwort") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
+                    label = "Aktuelles Passwort",
                 )
-                OutlinedTextField(
+                PasswordTextField(
                     value = newPw,
                     onValueChange = { newPw = it },
-                    label = { Text("Neues Passwort (mind. 6 Zeichen)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
+                    label = "Neues Passwort (mind. 6 Zeichen)",
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(currentPw, newPw) },
+                onClick = { onSavePassword(currentPw, newPw) },
                 enabled = currentPw.isNotEmpty() && newPw.length >= 6,
             ) {
-                Text("Speichern")
+                Text("Passwort speichern")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Abbrechen")
+                Text("Schließen")
             }
         },
     )

@@ -101,6 +101,40 @@ def me(
     return _row_to_user_out(row)
 
 
+@router.post("/auth/refresh", response_model=LoginResponse)
+def refresh_token(
+    request: Request,
+    response: Response,
+    user: AuthUser = Depends(get_current_user),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> LoginResponse:
+    row = conn.execute(
+        "SELECT id, username, display_name, is_admin, is_active, token_version, created_at FROM users WHERE id = ?",
+        (user.id,),
+    ).fetchone()
+    if row is None or not bool(row["is_active"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Benutzerkonto ist inaktiv.",
+        )
+
+    settings = request.app.state.settings
+    token = create_access_token(
+        user_id=int(row["id"]),
+        token_version=int(row["token_version"]),
+        secret=settings.secret_key,
+        ttl_seconds=settings.token_ttl_seconds,
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=settings.token_ttl_seconds,
+        httponly=True,
+        samesite="lax",
+    )
+    return LoginResponse(token=token, user=_row_to_user_out(row))
+
+
 @router.post("/auth/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
     payload: ChangePasswordRequest,

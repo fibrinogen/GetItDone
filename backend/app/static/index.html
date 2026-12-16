@@ -264,10 +264,14 @@
         </div>
 
         <div class="field">
-          <span>Bilder anhängen (PNG, JPEG, GIF, WebP – auch per Strg+V einfügen oder hierher ziehen)</span>
+          <span>Bilder anhängen (PNG, JPEG, GIF, WebP)</span>
           <div id="item-image-dropzone" class="image-dropzone">
-            <input type="file" id="item-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple />
-            <div class="muted">Tipp: Screenshot oder kopiertes Bild im Dialog direkt mit Strg+V (⌘V) einfügen.</div>
+            <div class="inline-form" style="flex-wrap: wrap;">
+              <input type="file" id="item-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple style="flex: 1;" />
+              <button type="button" id="item-paste-btn" class="btn btn-sm">Aus Zwischenablage</button>
+            </div>
+            <div class="muted">Tipp: Bild mit Strg+V (⌘V) im Dialog einfügen oder hierher ziehen.</div>
+            <div id="item-paste-status" class="muted hidden"></div>
           </div>
           <div id="item-pending-images" class="thumbs-row"></div>
           <div id="item-existing-images" class="thumbs-row"></div>

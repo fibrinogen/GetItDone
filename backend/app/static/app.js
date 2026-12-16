@@ -539,25 +539,64 @@
     el("item-subtasks-section").classList.toggle("hidden", !isTodo);
   }
 
+  function setPasteStatus(msg, isError = false) {
+    const box = el("item-paste-status");
+    if (!msg) {
+      box.textContent = "";
+      box.classList.add("hidden");
+      box.style.color = "";
+      return;
+    }
+    box.textContent = msg;
+    box.classList.remove("hidden");
+    box.style.color = isError ? "var(--danger)" : "var(--primary)";
+  }
+
   function clearPendingFiles() {
     for (const url of state.pendingObjectUrls) {
       URL.revokeObjectURL(url);
     }
     state.pendingFiles = [];
     state.pendingObjectUrls = [];
+    setPasteStatus("");
     renderPendingImages();
   }
 
-  function addImageFiles(fileList) {
-    const allowed = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+  async function isSupportedImageFile(file) {
+    if (!file) return false;
+    if (file.type && file.type.startsWith("image/")) return true;
+    if (/\.(png|jpe?g|gif|webp)$/i.test(file.name || "")) return true;
+    try {
+      const buf = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true; // PNG
+      if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true; // JPEG
+      if (buf.length >= 6 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return true; // GIF
+      if (buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45) return true; // WEBP
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
+  function dataUrlToFile(dataUrl, index) {
+    const match = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl.trim());
+    if (!match) return null;
+    const mime = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+    const bin = atob(match[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    const ext = mime.split("/")[1] || "png";
+    return new File([bytes], `pasted-${Date.now()}-${index}.${ext}`, { type: mime });
+  }
+
+  async function addImageFiles(fileList) {
     let added = 0;
     for (const rawFile of fileList) {
-      if (!rawFile || (!rawFile.type.startsWith("image/") && !allowed.has(rawFile.type))) {
-        continue;
-      }
+      if (!(await isSupportedImageFile(rawFile))) continue;
+      const ext = (rawFile.type && rawFile.type.split("/")[1]) || "png";
       const file = rawFile.name
         ? rawFile
-        : new File([rawFile], `pasted-${Date.now()}.${rawFile.type.split("/")[1] || "png"}`, {
+        : new File([rawFile], `pasted-${Date.now()}.${ext}`, {
             type: rawFile.type || "image/png",
           });
       state.pendingFiles.push(file);
@@ -797,36 +836,148 @@
   });
   el("image-modal-close").addEventListener("click", () => el("image-modal").close());
 
-  el("item-image-files").addEventListener("change", (e) => {
-    addImageFiles(Array.from(e.target.files || []));
+  el("item-image-files").addEventListener("change", async (e) => {
+    const added = await addImageFiles(Array.from(e.target.files || []));
+    if (added > 0) setPasteStatus(`${added} Bild(er) ausgewählt.`);
     el("item-image-files").value = "";
   });
 
-  el("item-modal").addEventListener("paste", (e) => {
-    const dt = e.clipboardData;
-    if (!dt) return;
-    const pastedImages = [];
+  async function handleClipboardDataTransfer(dt) {
+    if (!dt) return false;
+    // Read all clipboardData entries synchronously before any await (browsers clear DataTransfer afterward)
+    const candidateFiles = [];
     if (dt.items) {
       for (const item of dt.items) {
-        if (item.kind === "file" && item.type.startsWith("image/")) {
+        if (item.kind === "file") {
           const f = item.getAsFile();
-          if (f) pastedImages.push(f);
+          if (f) candidateFiles.push(f);
         }
       }
     }
-    if (pastedImages.length === 0 && dt.files) {
-      for (const f of dt.files) {
-        if (f.type.startsWith("image/")) pastedImages.push(f);
+    if (candidateFiles.length === 0 && dt.files) {
+      for (const f of dt.files) candidateFiles.push(f);
+    }
+    const html = dt.types && dt.types.includes("text/html") ? dt.getData("text/html") || "" : "";
+
+    let added = await addImageFiles(candidateFiles);
+    let sawLocalFileRef = false;
+    let sawRemoteImgUrl = "";
+
+    if (added === 0 && html) {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const imgs = Array.from(doc.querySelectorAll("img"));
+      const dataFiles = [];
+      imgs.forEach((img, idx) => {
+        const src = img.getAttribute("src") || "";
+        if (src.startsWith("data:image/")) {
+          const f = dataUrlToFile(src, idx);
+          if (f) dataFiles.push(f);
+        } else if (src.startsWith("file://")) {
+          sawLocalFileRef = true;
+        } else if (/^https?:\/\//i.test(src)) {
+          sawRemoteImgUrl = src;
+        }
+      });
+      if (dataFiles.length > 0) {
+        added += await addImageFiles(dataFiles);
       }
     }
-    if (pastedImages.length > 0) {
-      const added = addImageFiles(pastedImages);
+
+    if (added > 0) {
+      setPasteStatus(`${added} Bild(er) aus Zwischenablage übernommen.`);
+      return true;
+    }
+
+    if (sawLocalFileRef) {
+      setPasteStatus(
+        "Quell-App hat nur einen lokalen Dateipfad (file://) kopiert – Browser blockieren den Zugriff. Bitte Drag & Drop oder Dateiauswahl nutzen.",
+        true
+      );
+      return false;
+    }
+
+    if (sawRemoteImgUrl) {
+      try {
+        const resp = await fetch(sawRemoteImgUrl);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          const f = new File([blob], `pasted-${Date.now()}.png`, { type: blob.type || "image/png" });
+          const fetchedAdded = await addImageFiles([f]);
+          if (fetchedAdded > 0) {
+            setPasteStatus(`${fetchedAdded} Bild(er) aus URL geladen.`);
+            return true;
+          }
+        }
+      } catch {
+        setPasteStatus(
+          "Zwischenablage enthält nur eine Bild-URL ohne Bilddaten (CORS blockiert direkten Abruf). Bitte Bild lokal speichern oder Drag & Drop nutzen.",
+          true
+        );
+      }
+    }
+    return false;
+  }
+
+  document.addEventListener("paste", async (e) => {
+    if (!el("item-modal").open) return;
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const hasNonText =
+      (dt.files && dt.files.length > 0) ||
+      (dt.items && Array.from(dt.items).some((it) => it.kind === "file"));
+    const hasPlainText = Boolean(dt.getData("text/plain"));
+    if (hasNonText && !hasPlainText) {
+      e.preventDefault();
+    }
+    await handleClipboardDataTransfer(dt);
+  });
+
+  el("item-paste-btn").addEventListener("click", async () => {
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      setPasteStatus(
+        "Direktes Lesen der Zwischenablage erfordert HTTPS oder localhost – bitte einfach Strg+V drücken.",
+        true
+      );
+      return;
+    }
+    try {
+      const clipItems = await navigator.clipboard.read();
+      const files = [];
+      let idx = 0;
+      for (const item of clipItems) {
+        const imgType = item.types.find((t) => t.startsWith("image/"));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const ext = imgType.split("/")[1] || "png";
+          files.push(new File([blob], `clipboard-${Date.now()}-${idx++}.${ext}`, { type: imgType }));
+        } else if (item.types.includes("text/html")) {
+          const htmlBlob = await item.getType("text/html");
+          const html = await htmlBlob.text();
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          doc.querySelectorAll("img").forEach((img) => {
+            const src = img.getAttribute("src") || "";
+            if (src.startsWith("data:image/")) {
+              const f = dataUrlToFile(src, idx++);
+              if (f) files.push(f);
+            }
+          });
+        }
+      }
+      if (files.length === 0) {
+        setPasteStatus("Kein unterstütztes Bild in der Zwischenablage gefunden.", true);
+        return;
+      }
+      const added = await addImageFiles(files);
       if (added > 0) {
-        if (!dt.getData("text/plain")) {
-          e.preventDefault();
-        }
-        showToast(`${added} Bild(er) aus Zwischenablage übernommen.`);
+        setPasteStatus(`${added} Bild(er) aus Zwischenablage übernommen.`);
+      } else {
+        setPasteStatus("Bildformat nicht unterstützt (erlaubt: PNG, JPEG, GIF, WebP).", true);
       }
+    } catch {
+      setPasteStatus(
+        "Zugriff auf Zwischenablage verweigert – bitte direkt Strg+V im Dialog drücken.",
+        true
+      );
     }
   });
 
@@ -838,11 +989,12 @@
   dropzone.addEventListener("dragleave", () => {
     dropzone.classList.remove("is-dragover");
   });
-  dropzone.addEventListener("drop", (e) => {
+  dropzone.addEventListener("drop", async (e) => {
     e.preventDefault();
     dropzone.classList.remove("is-dragover");
     if (e.dataTransfer?.files?.length) {
-      addImageFiles(Array.from(e.dataTransfer.files));
+      const added = await addImageFiles(Array.from(e.dataTransfer.files));
+      if (added > 0) setPasteStatus(`${added} Bild(er) übernommen.`);
     }
   });
 

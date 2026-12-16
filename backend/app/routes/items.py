@@ -51,7 +51,7 @@ def list_items(
     category_id: int | None = None,
     priority: Priority | None = None,
     q: str | None = Query(default=None, max_length=120),
-    sort: Literal["priority", "updated", "created"] | None = None,
+    sort: Literal["priority", "updated", "created", "due"] | None = None,
     user: AuthUser = Depends(get_current_user),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> list[ItemOut]:
@@ -120,6 +120,11 @@ def list_items(
 
     if effective_sort == "priority":
         order_sql = f"i.done ASC, {PRIORITY_ORDER_SQL} DESC, i.updated_at DESC, i.id DESC"
+    elif effective_sort == "due":
+        order_sql = (
+            "i.done ASC, CASE WHEN i.due_at IS NULL THEN 1 ELSE 0 END ASC, "
+            "i.due_at ASC, i.updated_at DESC, i.id DESC"
+        )
     elif effective_sort == "created":
         order_sql = "i.created_at DESC, i.id DESC"
     else:
@@ -164,15 +169,16 @@ def create_item(
     is_parked = bool(payload.is_parked) if is_todo else False
     is_focus = (bool(payload.is_focus) and not is_parked) if is_todo else False
     effort_val = payload.effort.value if payload.effort is not None else None
+    due_at_val = payload.due_at if is_todo else None
 
     try:
         cur = conn.execute(
             """
             INSERT INTO items (
                 kind, title, body, done, priority, is_shared, is_focus, is_parked, effort,
-                owner_id, assignee_id, client_uuid, created_at, updated_at
+                due_at, owner_id, assignee_id, client_uuid, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.kind.value,
@@ -184,6 +190,7 @@ def create_item(
                 int(is_focus),
                 int(is_parked),
                 effort_val,
+                due_at_val,
                 user.id,
                 assignee_id,
                 payload.client_uuid,
@@ -290,6 +297,13 @@ def update_item(
     else:
         new_effort = existing["effort"]
 
+    if not is_todo or payload.clear_due_at:
+        new_due_at = None
+    elif payload.due_at is not None:
+        new_due_at = payload.due_at
+    else:
+        new_due_at = existing["due_at"]
+
     if payload.clear_assignee:
         new_assignee_id = None
     elif payload.assignee_id is not None:
@@ -305,7 +319,7 @@ def update_item(
         """
         UPDATE items
         SET kind = ?, title = ?, body = ?, done = ?, priority = ?,
-            is_shared = ?, is_focus = ?, is_parked = ?, effort = ?,
+            is_shared = ?, is_focus = ?, is_parked = ?, effort = ?, due_at = ?,
             assignee_id = ?, updated_at = ?
         WHERE id = ?
         """,
@@ -319,6 +333,7 @@ def update_item(
             int(new_is_focus),
             int(new_is_parked),
             new_effort,
+            new_due_at,
             new_assignee_id,
             now,
             item_id,

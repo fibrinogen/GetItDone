@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GetItDone – Notizen &amp; Todos</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216b" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216c" />
 </head>
 <body>
   <div id="app">
@@ -51,6 +51,17 @@
 
         <!-- Todos & Notes shared workspace -->
         <section id="tab-items">
+          <form id="quick-capture-form" class="card quick-capture-card">
+            <input
+              type="text"
+              id="quick-capture-input"
+              maxlength="200"
+              placeholder="Brain Dump: Gedanken sofort festhalten (Enter speichert sofort)..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary">+</button>
+          </form>
+
           <div class="toolbar card">
             <div class="toolbar-row">
               <input type="search" id="filter-query" placeholder="Suche in Titel, Text oder URL..." />
@@ -85,6 +96,7 @@
               </select>
               <select id="filter-sort" aria-label="Sortierung">
                 <option value="priority">Sortierung: Priorität</option>
+                <option value="due">Sortierung: Fälligkeit</option>
                 <option value="updated">Sortierung: Zuletzt geändert</option>
                 <option value="created">Sortierung: Erstellt</option>
               </select>
@@ -223,6 +235,14 @@
           </div>
         </div>
 
+        <div id="item-due-wrap" class="field">
+          <span>Erinnerung / Fälligkeit (optional)</span>
+          <div class="inline-form">
+            <input type="datetime-local" id="item-due-at" />
+            <button type="button" id="item-clear-due-btn" class="btn btn-sm">Leeren</button>
+          </div>
+        </div>
+
         <div id="item-subtasks-section" class="field">
           <div class="modal-header">
             <span>Teilschritte (Mikro-Schritte, Reintext)</span>
@@ -307,6 +327,6 @@
     </dialog>
   </div>
 
-  <script src="/static/app.js?v=20261216b"></script>
+  <script src="/static/app.js?v=20261216c"></script>
 </body>
 </html>

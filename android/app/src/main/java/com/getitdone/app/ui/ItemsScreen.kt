@@ -22,7 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -56,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -67,6 +71,7 @@ import com.getitdone.app.data.ItemScope
 import com.getitdone.app.data.ItemSort
 import com.getitdone.app.data.ParkedFilter
 import com.getitdone.app.data.Priority
+import com.getitdone.app.data.ReminderScheduler
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -85,10 +90,12 @@ fun ItemsScreen(
     onToggleDone: (Item) -> Unit,
     onToggleFocus: (Item) -> Unit,
     onToggleSubtask: (Item, Int) -> Unit,
+    onQuickCapture: (String) -> Unit,
     onOpenItem: (Item) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
 ) {
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
+    var quickText by remember { mutableStateOf("") }
     var showCategoryMenu by remember { mutableStateOf(false) }
     var showPriorityMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -123,6 +130,41 @@ fun ItemsScreen(
                         color = Color(0xFF1E3A8A),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val quickHint = when (state.activeTab) {
+                    AppTab.NOTES -> "Schnell-Notiz festhalten..."
+                    AppTab.TODAY -> "Schnell-Todo für Heute..."
+                    else -> "Brain Dump: Todo sofort festhalten..."
+                }
+                OutlinedTextField(
+                    value = quickText,
+                    onValueChange = { quickText = it },
+                    placeholder = { Text(quickHint) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        if (quickText.isNotBlank()) {
+                            onQuickCapture(quickText)
+                            quickText = ""
+                        }
+                    }),
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    enabled = quickText.isNotBlank(),
+                    onClick = {
+                        onQuickCapture(quickText)
+                        quickText = ""
+                    },
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Sofort speichern")
                 }
             }
 
@@ -551,6 +593,16 @@ private fun ItemCard(
                             text = eff.label,
                             background = if (eff == EffortLevel.QUICK) Color(0xFF16A34A) else Color(0xFF7C3AED),
                         )
+                    }
+                    if (!item.dueAt.isNullOrBlank()) {
+                        val overdue = ReminderScheduler.isOverdue(item.dueAt, item.done)
+                        val label = ReminderScheduler.formatDueDisplay(item.dueAt)
+                        if (label.isNotBlank()) {
+                            BadgePill(
+                                text = "${if (overdue) "Überfällig: " else "Fällig: "}$label",
+                                background = if (overdue) Color(0xFFB91C1C) else Color(0xFF0369A1),
+                            )
+                        }
                     }
                     if (item.subtasks.isNotEmpty()) {
                         val doneCount = item.subtasks.count { it.done }

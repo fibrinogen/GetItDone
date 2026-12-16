@@ -232,6 +232,7 @@ def hydrate_items(
                 is_focus=bool(row["is_focus"]),
                 is_parked=bool(row["is_parked"]),
                 effort=EffortLevel(str(row["effort"])) if row["effort"] is not None else None,
+                due_at=str(row["due_at"]) if row["due_at"] is not None else None,
                 owner=users_by_id[owner_id],
                 assignee=users_by_id.get(assignee_id) if assignee_id is not None else None,
                 shared_users=[

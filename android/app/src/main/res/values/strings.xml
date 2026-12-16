@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">GetItDone</string>
+    <string name="shortcut_quick_short">Schnell-Todo</string>
+    <string name="shortcut_quick_long">Schnell-Todo festhalten</string>
+    <string name="shortcut_camera_short">Foto → Todo</string>
+    <string name="shortcut_camera_long">Foto aufnehmen &amp; Todo erstellen</string>
 </resources>

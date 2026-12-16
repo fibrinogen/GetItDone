@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_capture"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/shortcut_quick_short"
+        android:shortcutLongLabel="@string/shortcut_quick_long">
+        <intent
+            android:action="com.getitdone.app.ACTION_QUICK_CAPTURE"
+            android:targetPackage="com.getitdone.app"
+            android:targetClass="com.getitdone.app.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="camera_todo"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/shortcut_camera_short"
+        android:shortcutLongLabel="@string/shortcut_camera_long">
+        <intent
+            android:action="com.getitdone.app.ACTION_CAMERA_TODO"
+            android:targetPackage="com.getitdone.app"
+            android:targetClass="com.getitdone.app.ui.MainActivity" />
+    </shortcut>
+</shortcuts>

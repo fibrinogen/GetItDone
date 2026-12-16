@@ -67,6 +67,26 @@
     el("login-view").classList.remove("hidden");
   }
 
+  function formatDueLocalInput(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function formatDueDisplay(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("de-DE", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
   function appendPlainTextWithLinks(container, text) {
     if (!text) return;
     let lastIndex = 0;
@@ -202,6 +222,12 @@
       el("filter-parked").classList.toggle("hidden", tab !== "todos");
       el("filter-effort").classList.toggle("hidden", !isTodoKind);
       el("filter-sort").value = isTodoKind ? "priority" : "updated";
+      el("quick-capture-input").placeholder =
+        tab === "notes"
+          ? "Schnell-Notiz festhalten (Enter speichert sofort)..."
+          : tab === "today"
+          ? "Schnell-Todo für Heute festhalten (Enter speichert sofort)..."
+          : "Brain Dump: Todo sofort festhalten (Enter speichert sofort)...";
       loadItems().catch((err) => showToast(err.message));
     } else if (tab === "categories") {
       loadCategories().catch((err) => showToast(err.message));
@@ -359,6 +385,15 @@
         badges.appendChild(eb);
       }
 
+      if (item.due_at) {
+        const dueDate = new Date(item.due_at);
+        const overdue = !item.done && !Number.isNaN(dueDate.getTime()) && dueDate.getTime() < Date.now();
+        const db = document.createElement("span");
+        db.className = `badge ${overdue ? "badge-overdue" : "badge-due"}`;
+        db.textContent = `${overdue ? "Überfällig: " : "Fällig: "}${formatDueDisplay(item.due_at)}`;
+        badges.appendChild(db);
+      }
+
       if (item.subtasks && item.subtasks.length > 0) {
         const doneCount = item.subtasks.filter((s) => s.done).length;
         const sb = document.createElement("span");
@@ -470,6 +505,7 @@
     el("item-effort").value = item?.effort || "";
     el("item-is-focus").checked = item ? item.is_focus : (isNew && state.activeTab === "today");
     el("item-is-parked").checked = item ? item.is_parked : false;
+    el("item-due-at").value = item?.due_at ? formatDueLocalInput(item.due_at) : "";
 
     el("item-subtasks-list").innerHTML = "";
     if (item && item.subtasks) {
@@ -536,6 +572,7 @@
     const isTodo = el("item-kind").value === "todo";
     el("item-done-wrap").classList.toggle("hidden", !isTodo);
     el("item-focus-parked-wrap").classList.toggle("hidden", !isTodo);
+    el("item-due-wrap").classList.toggle("hidden", !isTodo);
     el("item-subtasks-section").classList.toggle("hidden", !isTodo);
   }
 
@@ -822,7 +859,34 @@
     searchTimer = setTimeout(() => loadItems().catch((e) => showToast(e.message)), 220);
   });
 
+  el("quick-capture-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = el("quick-capture-input");
+    const title = input.value.trim();
+    if (!title) return;
+    const isNote = state.activeTab === "notes";
+    try {
+      await api("/api/items", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: isNote ? "note" : "todo",
+          title,
+          is_focus: state.activeTab === "today",
+          priority: "medium",
+        }),
+      });
+      input.value = "";
+      await loadItems();
+      showToast(isNote ? "Notiz gespeichert." : "Todo gespeichert.");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   el("new-item-btn").addEventListener("click", () => openItemModal(null));
+  el("item-clear-due-btn").addEventListener("click", () => {
+    el("item-due-at").value = "";
+  });
   el("item-add-subtask-btn").addEventListener("click", () => addSubtaskEditorRow("", false));
   el("item-is-focus").addEventListener("change", () => {
     if (el("item-is-focus").checked) el("item-is-parked").checked = false;
@@ -1042,6 +1106,8 @@
     const assigneeId = assigneeVal ? Number(assigneeVal) : null;
 
     const effortVal = el("item-effort").value || null;
+    const dueInput = el("item-due-at").value;
+    const dueAtIso = dueInput ? new Date(dueInput).toISOString() : null;
     const subtasks = Array.from(el("item-subtasks-list").querySelectorAll(".subtask-edit-row"))
       .map((row) => ({
         done: row.querySelector('input[type="checkbox"]').checked,
@@ -1058,6 +1124,7 @@
       is_focus: el("item-is-focus").checked,
       is_parked: el("item-is-parked").checked,
       effort: effortVal,
+      due_at: dueAtIso,
       subtasks,
       category_ids: categoryIds,
       assignee_id: assigneeId,
@@ -1066,6 +1133,7 @@
     if (state.editingItem) {
       payload.clear_assignee = assigneeId === null;
       payload.clear_effort = effortVal === null;
+      payload.clear_due_at = dueAtIso === null;
       if (state.editingItem.can_manage_sharing) {
         payload.is_shared = el("item-is-shared").checked;
         payload.shared_user_ids = Array.from(

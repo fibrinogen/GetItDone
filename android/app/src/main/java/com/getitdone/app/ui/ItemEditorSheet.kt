@@ -1,11 +1,19 @@
 package com.getitdone.app.ui
 
+import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,10 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -76,9 +86,18 @@ import com.getitdone.app.data.EffortLevel
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
 import com.getitdone.app.data.Priority
+import com.getitdone.app.data.ReminderScheduler
 import com.getitdone.app.data.ShareImportPayload
 import com.getitdone.app.data.Subtask
 import com.getitdone.app.data.UserSummary
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.util.Calendar
+import java.util.UUID
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -106,6 +125,7 @@ fun ItemEditorDialog(
         isFocus: Boolean,
         isParked: Boolean,
         effort: EffortLevel?,
+        dueAt: String?,
         assigneeId: Int?,
         sharedUserIds: List<Int>,
         categoryIds: List<Int>,
@@ -133,6 +153,7 @@ fun ItemEditorDialog(
     }
     var isParked by remember(existing) { mutableStateOf(existing?.isParked ?: false) }
     var effort by remember(existing) { mutableStateOf(existing?.effort) }
+    var dueAt by remember(existing) { mutableStateOf(existing?.dueAt) }
     var assigneeId by remember(existing) { mutableStateOf(existing?.assignee?.id) }
     var showAssigneeMenu by remember { mutableStateOf(false) }
 
@@ -169,6 +190,38 @@ fun ItemEditorDialog(
         pendingImageUris.addAll(uris)
     }
 
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            pendingImageUris.add(uri)
+        }
+        pendingCameraUri = null
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    fun setDueAtWithPermission(iso: String?) {
+        dueAt = iso
+        if (iso != null) ensureNotificationPermission()
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -201,6 +254,7 @@ fun ItemEditorDialog(
                                     isFocus,
                                     isParked,
                                     effort,
+                                    if (kind == ItemKind.TODO) dueAt else null,
                                     assigneeId,
                                     selectedShareUsers.toList(),
                                     selectedCategories.toList(),
@@ -326,6 +380,60 @@ fun ItemEditorDialog(
                                 onClick = { effort = eff },
                                 label = { Text(eff.label) },
                             )
+                        }
+                    }
+
+                    Text("Erinnerung / Fälligkeit", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (dueAt.isNullOrBlank()) "Keine Erinnerung"
+                        else "Geplant: ${ReminderScheduler.formatDueDisplay(dueAt)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedButton(onClick = {
+                            setDueAtWithPermission(Instant.now().plusSeconds(3600).toString())
+                        }) {
+                            Text("+1 Std")
+                        }
+                        OutlinedButton(onClick = {
+                            val today18 = ZonedDateTime.of(
+                                LocalDate.now(),
+                                LocalTime.of(18, 0),
+                                ZoneId.systemDefault(),
+                            ).let { dt ->
+                                if (dt.toInstant().isBefore(Instant.now())) dt.plusDays(1) else dt
+                            }
+                            setDueAtWithPermission(today18.toInstant().toString())
+                        }) {
+                            Text("18:00")
+                        }
+                        OutlinedButton(onClick = {
+                            val tomorrow9 = ZonedDateTime.of(
+                                LocalDate.now().plusDays(1),
+                                LocalTime.of(9, 0),
+                                ZoneId.systemDefault(),
+                            )
+                            setDueAtWithPermission(tomorrow9.toInstant().toString())
+                        }) {
+                            Text("Morgen 09:00")
+                        }
+                        OutlinedButton(onClick = {
+                            pickDateTime(context, dueAt) { pickedIso ->
+                                setDueAtWithPermission(pickedIso)
+                            }
+                        }) {
+                            Icon(Icons.Default.Notifications, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Datum/Zeit")
+                        }
+                        if (!dueAt.isNullOrBlank()) {
+                            TextButton(onClick = { dueAt = null }) {
+                                Text("Löschen")
+                            }
                         }
                     }
 
@@ -470,6 +578,15 @@ fun ItemEditorDialog(
                         Text("Galerie")
                     }
                     OutlinedButton(onClick = {
+                        val uri = createTempCameraUri(context)
+                        pendingCameraUri = uri
+                        cameraLauncher.launch(uri)
+                    }) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Kamera")
+                    }
+                    OutlinedButton(onClick = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
                         val clip = cm?.primaryClip
                         val pasted = mutableListOf<Uri>()
@@ -582,4 +699,42 @@ private fun PendingUriThumbnail(uri: Uri) {
             Text("Bild", style = MaterialTheme.typography.labelSmall)
         }
     }
+}
+
+fun createTempCameraUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val file = File(dir, "capture_${UUID.randomUUID()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
+
+private fun pickDateTime(
+    context: Context,
+    currentIso: String?,
+    onPicked: (String) -> Unit,
+) {
+    val cal = Calendar.getInstance()
+    ReminderScheduler.parseDueMillis(currentIso)?.let { cal.timeInMillis = it }
+
+    DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            TimePickerDialog(
+                context,
+                { _, hour, minute ->
+                    val picked = ZonedDateTime.of(
+                        LocalDate.of(year, month + 1, day),
+                        LocalTime.of(hour, minute),
+                        ZoneId.systemDefault(),
+                    )
+                    onPicked(picked.toInstant().toString())
+                },
+                cal.get(Calendar.HOUR_OF_DAY),
+                cal.get(Calendar.MINUTE),
+                true,
+            ).show()
+        },
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH),
+        cal.get(Calendar.DAY_OF_MONTH),
+    ).show()
 }

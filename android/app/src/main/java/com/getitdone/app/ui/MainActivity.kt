@@ -5,7 +5,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.getitdone.app.data.GetItDoneWidgetProvider
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
 import com.getitdone.app.data.ShareImportPayload
@@ -70,7 +74,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractSharePayload(intent)?.let { viewModel.setPendingShare(it) }
+        handleIncomingIntent(intent)
 
         setContent {
             GetItDoneTheme {
@@ -82,7 +86,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractSharePayload(intent)?.let { viewModel.setPendingShare(it) }
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            GetItDoneWidgetProvider.ACTION_WIDGET_QUICK_CAPTURE -> viewModel.requestQuickCapture()
+            GetItDoneWidgetProvider.ACTION_WIDGET_CAMERA_TODO -> viewModel.requestCameraCapture()
+            else -> extractSharePayload(intent)?.let { viewModel.setPendingShare(it) }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -123,12 +136,33 @@ class MainActivity : ComponentActivity() {
 fun GetItDoneRoot(viewModel: AppViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var editingItem by remember { mutableStateOf<Item?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val shortcutCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        viewModel.clearCameraCapture()
+        if (success && uri != null) {
+            viewModel.setPendingShare(ShareImportPayload(imageUris = listOf(uri)))
+        }
+    }
+
+    LaunchedEffect(state.loggedIn, state.isLocked, state.pendingCameraCapture) {
+        if (state.loggedIn && !state.isLocked && state.pendingCameraCapture) {
+            val uri = createTempCameraUri(context)
+            pendingCameraUri = uri
+            shortcutCameraLauncher.launch(uri)
+        }
+    }
 
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage
@@ -312,6 +346,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                     onToggleDone = viewModel::toggleTodoDone,
                     onToggleFocus = viewModel::toggleFocus,
                     onToggleSubtask = viewModel::toggleSubtask,
+                    onQuickCapture = { text -> viewModel.quickCapture(text) },
                     onOpenItem = {
                         editingItem = it
                         showCreateDialog = true
@@ -334,7 +369,14 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
 
     if (showCreateDialog || openShareEditor) {
         val defaultKind = if (openShareEditor) {
-            ItemKind.NOTE
+            if (state.pendingShare?.imageUris?.isNotEmpty() == true &&
+                state.pendingShare?.title.isNullOrBlank() &&
+                state.pendingShare?.body.isNullOrBlank()
+            ) {
+                ItemKind.TODO
+            } else {
+                ItemKind.NOTE
+            }
         } else if (state.activeTab == AppTab.NOTES) {
             ItemKind.NOTE
         } else {
@@ -351,7 +393,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
             currentUserId = state.currentUser?.id ?: -1,
             loading = state.loading,
             loadBitmap = viewModel::loadAttachmentBitmap,
-            onSave = { kind, title, body, done, priority, isShared, isFocus, isParked, effort, assigneeId, sharedUserIds, categoryIds, subtasks, newImageUris ->
+            onSave = { kind, title, body, done, priority, isShared, isFocus, isParked, effort, dueAt, assigneeId, sharedUserIds, categoryIds, subtasks, newImageUris ->
                 viewModel.saveItem(
                     existing = if (openShareEditor) null else editingItem,
                     kind = kind,
@@ -363,6 +405,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                     isFocus = isFocus,
                     isParked = isParked,
                     effort = effort,
+                    dueAt = dueAt,
                     assigneeId = assigneeId,
                     sharedUserIds = sharedUserIds,
                     categoryIds = categoryIds,
@@ -392,6 +435,16 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                 editingItem = null
                 viewModel.clearPendingShare()
             },
+        )
+    }
+
+    if (state.pendingQuickCapture) {
+        QuickCaptureDialog(
+            onSave = { text ->
+                viewModel.quickCapture(text, forceTodo = true)
+                viewModel.clearQuickCapture()
+            },
+            onDismiss = { viewModel.clearQuickCapture() },
         )
     }
 
@@ -428,6 +481,40 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
             onDismiss = { showLogoutConfirm = false },
         )
     }
+}
+
+@Composable
+private fun QuickCaptureDialog(
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Schnell-Todo (Heute)") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Gedanken sofort festhalten...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(text) },
+                enabled = text.isNotBlank(),
+            ) {
+                Text("Speichern")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen")
+            }
+        },
+    )
 }
 
 @Composable

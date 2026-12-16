@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field, field_validator
@@ -134,6 +135,20 @@ class AttachmentOut(BaseModel):
     created_at: str
 
 
+def _normalize_due_at(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    iso = cleaned[:-1] + "+00:00" if cleaned.endswith("Z") else cleaned
+    try:
+        parsed = datetime.fromisoformat(iso)
+    except ValueError as exc:
+        raise ValueError("Ungültiges Datumsformat für Fälligkeit (ISO-8601 erwartet).") from exc
+    return parsed.isoformat()
+
+
 class ItemCreateRequest(BaseModel):
     kind: ItemKind
     title: str = Field(min_length=1, max_length=200)
@@ -144,11 +159,17 @@ class ItemCreateRequest(BaseModel):
     is_focus: bool = False
     is_parked: bool = False
     effort: EffortLevel | None = None
+    due_at: str | None = Field(default=None, max_length=64)
     assignee_id: int | None = None
     shared_user_ids: list[int] = Field(default_factory=list)
     category_ids: list[int] = Field(default_factory=list)
     subtasks: list[SubtaskInput] = Field(default_factory=list)
     client_uuid: str | None = Field(default=None, max_length=64)
+
+    @field_validator("due_at")
+    @classmethod
+    def validate_due_at(cls, value: str | None) -> str | None:
+        return _normalize_due_at(value)
 
     @field_validator("client_uuid")
     @classmethod
@@ -178,11 +199,18 @@ class ItemUpdateRequest(BaseModel):
     is_parked: bool | None = None
     effort: EffortLevel | None = None
     clear_effort: bool = False
+    due_at: str | None = Field(default=None, max_length=64)
+    clear_due_at: bool = False
     assignee_id: int | None = None
     clear_assignee: bool = False
     shared_user_ids: list[int] | None = None
     category_ids: list[int] | None = None
     subtasks: list[SubtaskInput] | None = None
+
+    @field_validator("due_at")
+    @classmethod
+    def validate_due_at(cls, value: str | None) -> str | None:
+        return _normalize_due_at(value)
 
 
 class ItemOut(BaseModel):
@@ -196,6 +224,7 @@ class ItemOut(BaseModel):
     is_focus: bool
     is_parked: bool
     effort: EffortLevel | None
+    due_at: str | None = None
     owner: UserSummary
     assignee: UserSummary | None
     shared_users: list[UserSummary]

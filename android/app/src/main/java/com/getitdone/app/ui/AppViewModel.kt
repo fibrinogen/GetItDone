@@ -13,6 +13,7 @@ import com.getitdone.app.data.Attachment
 import com.getitdone.app.data.BiometricCredentialStore
 import com.getitdone.app.data.Category
 import com.getitdone.app.data.EffortLevel
+import com.getitdone.app.data.GetItDoneWidgetProvider
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
 import com.getitdone.app.data.ItemScope
@@ -21,6 +22,7 @@ import com.getitdone.app.data.LocalDb
 import com.getitdone.app.data.NetworkMonitor
 import com.getitdone.app.data.ParkedFilter
 import com.getitdone.app.data.Priority
+import com.getitdone.app.data.ReminderScheduler
 import com.getitdone.app.data.SessionStore
 import com.getitdone.app.data.ShareImportPayload
 import com.getitdone.app.data.Subtask
@@ -77,6 +79,8 @@ data class AppUiState(
     val errorMessage: String? = null,
     val toastMessage: String? = null,
     val pendingShare: ShareImportPayload? = null,
+    val pendingQuickCapture: Boolean = false,
+    val pendingCameraCapture: Boolean = false,
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -223,6 +227,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearPendingShare() {
         _uiState.update { it.copy(pendingShare = null) }
+    }
+
+    fun requestQuickCapture() {
+        _uiState.update { it.copy(pendingQuickCapture = true) }
+    }
+
+    fun clearQuickCapture() {
+        _uiState.update { it.copy(pendingQuickCapture = false) }
+    }
+
+    fun requestCameraCapture() {
+        _uiState.update { it.copy(pendingCameraCapture = true) }
+    }
+
+    fun clearCameraCapture() {
+        _uiState.update { it.copy(pendingCameraCapture = false) }
     }
 
     fun clearToast() {
@@ -495,6 +515,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val categories = localDb.getCachedCategories()
         val users = localDb.getCachedUsers()
         val pendingCount = localDb.getPendingCount()
+        ReminderScheduler.rescheduleAll(getApplication(), localDb.getOpenDueTodos())
+        GetItDoneWidgetProvider.requestUpdate(getApplication())
         _uiState.update {
             it.copy(
                 items = items,
@@ -545,6 +567,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun quickCapture(rawTitle: String, forceTodo: Boolean = false) {
+        val cleaned = rawTitle.trim()
+        if (cleaned.isEmpty()) return
+        val state = _uiState.value
+        val currentUser = state.currentUser ?: return
+        val isNote = !forceTodo && state.activeTab == AppTab.NOTES
+        val kind = if (isNote) ItemKind.NOTE else ItemKind.TODO
+        val isFocus = !isNote && (state.activeTab == AppTab.TODAY || forceTodo)
+
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueCreateItem(
+                    currentUser = currentUser,
+                    kind = kind,
+                    title = cleaned,
+                    body = "",
+                    done = false,
+                    priority = Priority.MEDIUM,
+                    isShared = false,
+                    isFocus = isFocus,
+                    isParked = false,
+                    effort = null,
+                    dueAt = null,
+                    assignee = null,
+                    sharedUsers = emptyList(),
+                    categories = emptyList(),
+                    subtasks = emptyList(),
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    toastMessage = if (isNote) "Notiz gespeichert." else "Todo gespeichert.",
+                )
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
     fun saveItem(
         existing: Item?,
         kind: ItemKind,
@@ -556,6 +617,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         isFocus: Boolean,
         isParked: Boolean,
         effort: EffortLevel?,
+        dueAt: String?,
         assigneeId: Int?,
         sharedUserIds: List<Int>,
         categoryIds: List<Int>,
@@ -589,6 +651,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             isFocus = isFocus,
                             isParked = isParked,
                             effort = effort,
+                            dueAt = dueAt,
                             assignee = assignee,
                             sharedUsers = sharedUsers,
                             categories = categories,
@@ -606,6 +669,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             isFocus = isFocus,
                             isParked = isParked,
                             effort = effort,
+                            dueAt = dueAt,
                             assignee = assignee,
                             sharedUsers = sharedUsers,
                             categories = categories,

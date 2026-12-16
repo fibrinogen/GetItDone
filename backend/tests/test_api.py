@@ -368,3 +368,51 @@ def test_focus_parked_effort_and_subtasks(client: TestClient) -> None:
     assert updated["effort"] is None
     assert len(updated["subtasks"]) == 1
     assert updated["subtasks"][0]["title"] == "Farbe kaufen"
+
+
+def test_due_at_validation_and_sorting(client: TestClient) -> None:
+    admin_token, _ = _login(client, "admin", "admin-password-123")
+
+    invalid = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={"kind": "todo", "title": "Kaputtes Datum", "due_at": "not-a-date"},
+    )
+    assert invalid.status_code == 422
+
+    later = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={
+            "kind": "todo",
+            "title": "Später",
+            "due_at": "2026-12-20T10:00:00+00:00",
+        },
+    ).json()
+    sooner = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={
+            "kind": "todo",
+            "title": "Früher",
+            "due_at": "2026-12-17T08:00:00+00:00",
+        },
+    ).json()
+    no_due = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={"kind": "todo", "title": "Ohne Termin"},
+    ).json()
+
+    sorted_items = client.get(
+        "/api/items?kind=todo&sort=due",
+        headers=_auth_header(admin_token),
+    ).json()
+    assert [i["id"] for i in sorted_items] == [sooner["id"], later["id"], no_due["id"]]
+
+    cleared = client.patch(
+        f"/api/items/{sooner['id']}",
+        headers=_auth_header(admin_token),
+        json={"clear_due_at": True},
+    ).json()
+    assert cleared["due_at"] is None

@@ -376,6 +376,28 @@ textarea {
   color: var(--muted);
 }
 
+.quick-capture-card {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+}
+
+.quick-capture-card input[type="text"] {
+  flex: 1;
+}
+
+.badge-due {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.badge-overdue {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
 .thumbs-row {
   display: flex;
   flex-wrap: wrap;

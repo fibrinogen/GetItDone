@@ -7,10 +7,10 @@ Schlanke Self-Hosting-Anwendung für **Reintext-Notizen und Todos** (ohne Textfo
 - **Notizen & Todos (Reintext):** Keine Textformatierung; `http://`/`https://`-URLs im Text werden automatisch erkannt und klickbar dargestellt.
 - **Multi-User & Rollen:** Benutzerkonten werden ausschließlich durch Administratoren angelegt, deaktiviert oder zurückgesetzt.
 - **Gemeinsame Todos & Aufgabenvergabe:** Einträge können privat bleiben, für alle freigegeben werden, gezielt mit einzelnen Nutzern geteilt und an einen Benutzer vergeben werden.
-- **Prioritäten, Fokus & Mikro-Schritte:** Vier Prioritätsstufen (`Dringend`, `Hoch`, `Mittel`, `Niedrig`), eigene **Heute**-Fokusansicht (ideal bis 3 Aufgaben), **Parkplatz** für „Irgendwann“-Ideen, **Aufwand**-Tags (`< 5 Min`, `Fokus nötig`) sowie abhakbare **Teilschritte** direkt im Todo.
+- **Prioritäten, Fokus & Mikro-Schritte:** Vier Prioritätsstufen (`Dringend`, `Hoch`, `Mittel`, `Niedrig`), eigene **Heute**-Fokusansicht (ideal bis 3 Aufgaben), **Brain Dump** (1-Feld-Schnelleingabe), **Parkplatz** für „Irgendwann“-Ideen, **Aufwand**-Tags (`< 5 Min`, `Fokus nötig`), optionale **Fälligkeiten/Erinnerungen** sowie abhakbare **Teilschritte** direkt im Todo.
 - **Kategorien:** Farblich markierte Kategorien anlegen und Notizen/Todos zuweisen sowie danach filtern.
-- **Bild-Upload:** PNG, JPEG, GIF und WebP werden im persistenten Volume gespeichert und nur für berechtigte Benutzer ausgeliefert.
-- **Android-App (Kotlin / Jetpack Compose):** Unterstützt zusätzlich das Android-**Teilen-Menü** für URLs/Text und Bilder aus anderen Apps, **dauerhafte Anmeldung (180 Tage mit automatischer Verlängerung)**, optionale **Fingerabdruck-Entsperrung** sowie **Offline-Fähigkeit mit Outbox-Synchronisation** (lokale SQLite-Datenbank, Bild-Disk-Cache, automatischer Sync bei Netzrückkehr und `client_uuid`-Idempotenz).
+- **Bild-Upload:** PNG, JPEG, GIF und WebP (Dateiauswahl, Drag & Drop oder Strg+V/Zwischenablage) werden im persistenten Volume gespeichert und nur für berechtigte Benutzer ausgeliefert.
+- **Android-App (Kotlin / Jetpack Compose):** Unterstützt das Android-**Teilen-Menü** für URLs/Text und Bilder aus anderen Apps, **Homescreen-Widget & App-Shortcuts** (inkl. „Foto → Todo“), **lokale Erinnerungen mit Snooze** (*Erledigt*, *+30 Min*, *Morgen 09:00*), **dauerhafte Anmeldung (180 Tage mit automatischer Verlängerung)**, optionale **Fingerabdruck-Entsperrung** sowie **Offline-Fähigkeit mit Outbox-Synchronisation** (lokale SQLite-Datenbank, Bild-Disk-Cache, automatischer Sync bei Netzrückkehr und `client_uuid`-Idempotenz).
 
 ## Container-Betrieb (Docker / Podman)
 

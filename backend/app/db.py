@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS items (
     is_focus INTEGER NOT NULL DEFAULT 0,
     is_parked INTEGER NOT NULL DEFAULT 0,
     effort TEXT CHECK(effort IN ('quick', 'deep')),
+    due_at TEXT,
     owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     client_uuid TEXT,
@@ -124,6 +125,8 @@ def init_db(db_path: Path) -> None:
             conn.execute(
                 "ALTER TABLE items ADD COLUMN effort TEXT CHECK(effort IN ('quick', 'deep'))"
             )
+        if "due_at" not in cols:
+            conn.execute("ALTER TABLE items ADD COLUMN due_at TEXT")
         cat_count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if user_count == 0 and cat_count == 0:

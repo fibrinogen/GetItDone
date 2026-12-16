@@ -318,9 +318,33 @@
 
       if (item.body) {
         const bodyEl = document.createElement("div");
-        bodyEl.className = "item-body";
+        bodyEl.className = "item-body is-collapsed";
         appendPlainTextWithLinks(bodyEl, item.body);
         card.appendChild(bodyEl);
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "link-toggle-btn hidden";
+        toggleBtn.textContent = "Mehr anzeigen";
+
+        const toggleExpand = () => {
+          const collapsed = bodyEl.classList.toggle("is-collapsed");
+          toggleBtn.textContent = collapsed ? "Mehr anzeigen" : "Weniger anzeigen";
+        };
+        toggleBtn.addEventListener("click", toggleExpand);
+        bodyEl.addEventListener("click", (e) => {
+          if (e.target.closest("a") || toggleBtn.classList.contains("hidden")) return;
+          toggleExpand();
+        });
+        card.appendChild(toggleBtn);
+
+        requestAnimationFrame(() => {
+          if (bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+            toggleBtn.classList.remove("hidden");
+          } else {
+            bodyEl.classList.remove("is-collapsed");
+          }
+        });
       }
 
       if (item.kind === "todo" && item.subtasks && item.subtasks.length > 0) {

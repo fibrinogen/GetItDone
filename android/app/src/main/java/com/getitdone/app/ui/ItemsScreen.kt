@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.getitdone.app.data.Attachment
@@ -536,10 +537,30 @@ private fun ItemCard(
                 }
 
                 if (item.body.isNotBlank()) {
+                    var expanded by remember(item.id, item.body) { mutableStateOf(false) }
+                    var hasOverflow by remember(item.id, item.body) { mutableStateOf(false) }
+
                     PlainTextWithUrls(
                         text = item.body,
                         style = MaterialTheme.typography.bodyMedium,
+                        maxLines = if (expanded) Int.MAX_VALUE else 6,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result ->
+                            if (!expanded) {
+                                hasOverflow = result.hasVisualOverflow
+                            }
+                        },
                     )
+                    if (hasOverflow || expanded) {
+                        Text(
+                            text = if (expanded) "Weniger anzeigen" else "Mehr anzeigen",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { expanded = !expanded }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
                 }
 
                 if (item.kind == ItemKind.TODO && item.subtasks.isNotEmpty()) {

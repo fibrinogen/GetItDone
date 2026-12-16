@@ -579,10 +579,15 @@
   }
 
   function dataUrlToFile(dataUrl, index) {
-    const match = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl.trim());
+    const cleaned = dataUrl.trim();
+    const commaIdx = cleaned.indexOf(",");
+    if (commaIdx === -1) return null;
+    const header = cleaned.slice(0, commaIdx);
+    const body = cleaned.slice(commaIdx + 1).replace(/\s+/g, "");
+    const match = /^data:(image\/(?:png|jpeg|jpg|gif|webp))(?:;[^;]*)?;base64$/i.exec(header);
     if (!match) return null;
     const mime = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
-    const bin = atob(match[2]);
+    const bin = atob(body);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
     const ext = mime.split("/")[1] || "png";
@@ -842,9 +847,10 @@
     el("item-image-files").value = "";
   });
 
-  async function handleClipboardDataTransfer(dt) {
+  async function handleClipboardDataTransfer(dt, reportIfEmpty = false) {
     if (!dt) return false;
     // Read all clipboardData entries synchronously before any await (browsers clear DataTransfer afterward)
+    const types = Array.from(dt.types || []);
     const candidateFiles = [];
     if (dt.items) {
       for (const item of dt.items) {
@@ -857,7 +863,7 @@
     if (candidateFiles.length === 0 && dt.files) {
       for (const f of dt.files) candidateFiles.push(f);
     }
-    const html = dt.types && dt.types.includes("text/html") ? dt.getData("text/html") || "" : "";
+    const html = types.includes("text/html") ? dt.getData("text/html") || "" : "";
 
     let added = await addImageFiles(candidateFiles);
     let sawLocalFileRef = false;
@@ -913,13 +919,36 @@
           "Zwischenablage enthält nur eine Bild-URL ohne Bilddaten (CORS blockiert direkten Abruf). Bitte Bild lokal speichern oder Drag & Drop nutzen.",
           true
         );
+        return false;
       }
+    }
+
+    if (reportIfEmpty) {
+      const typeInfo = types.length ? types.join(", ") : "keine";
+      setPasteStatus(
+        `Kein Bild in der Zwischenablage erkannt (Typen: ${typeInfo}). Tipp: In Joplin/Immich ggf. 'Bild speichern' oder Screenshot-Tool nutzen.`,
+        true
+      );
     }
     return false;
   }
 
+  const pasteBox = el("item-paste-box");
+
+  pasteBox.addEventListener("paste", async (e) => {
+    e.preventDefault();
+    await handleClipboardDataTransfer(e.clipboardData, true);
+    pasteBox.innerHTML = "";
+  });
+
+  pasteBox.addEventListener("input", () => {
+    // Prevent accidental text entry in the image paste box
+    pasteBox.innerHTML = "";
+  });
+
   document.addEventListener("paste", async (e) => {
     if (!el("item-modal").open) return;
+    if (e.target === pasteBox || pasteBox.contains(e.target)) return;
     const dt = e.clipboardData;
     if (!dt) return;
     const hasNonText =
@@ -929,15 +958,18 @@
     if (hasNonText && !hasPlainText) {
       e.preventDefault();
     }
-    await handleClipboardDataTransfer(dt);
+    const isTextInput =
+      e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");
+    await handleClipboardDataTransfer(dt, !isTextInput);
   });
 
   el("item-paste-btn").addEventListener("click", async () => {
     if (!navigator.clipboard || !navigator.clipboard.read) {
       setPasteStatus(
-        "Direktes Lesen der Zwischenablage erfordert HTTPS oder localhost – bitte einfach Strg+V drücken.",
+        "Über HTTP blockiert der Browser den Button-Zugriff – bitte in das Feld darunter klicken und Strg+V (oder Rechtsklick → Einfügen) nutzen.",
         true
       );
+      pasteBox.focus();
       return;
     }
     try {

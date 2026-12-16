@@ -86,7 +86,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         @application.get("/", include_in_schema=False)
         def serve_index() -> FileResponse:
-            return FileResponse(STATIC_DIR / "index.html")
+            return FileResponse(
+                STATIC_DIR / "index.html",
+                headers={"Cache-Control": "no-cache"},
+            )
 
     return application
 

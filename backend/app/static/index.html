@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GetItDone – Notizen &amp; Todos</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216b" />
 </head>
 <body>
   <div id="app">
@@ -270,7 +270,14 @@
               <input type="file" id="item-image-files" accept="image/png,image/jpeg,image/gif,image/webp" multiple style="flex: 1;" />
               <button type="button" id="item-paste-btn" class="btn btn-sm">Aus Zwischenablage</button>
             </div>
-            <div class="muted">Tipp: Bild mit Strg+V (⌘V) im Dialog einfügen oder hierher ziehen.</div>
+            <div
+              id="item-paste-box"
+              class="paste-box"
+              contenteditable="true"
+              role="textbox"
+              aria-label="Bild hier einfügen"
+              data-placeholder="Hier klicken und Strg+V (oder Rechtsklick → Einfügen) für Bilder nutzen"
+            ></div>
             <div id="item-paste-status" class="muted hidden"></div>
           </div>
           <div id="item-pending-images" class="thumbs-row"></div>
@@ -300,6 +307,6 @@
     </dialog>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261216b"></script>
 </body>
 </html>

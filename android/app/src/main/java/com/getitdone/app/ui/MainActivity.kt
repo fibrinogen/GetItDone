@@ -46,8 +46,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -171,6 +173,19 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearToast()
         }
+    }
+
+    LaunchedEffect(state.snackbarPrompt?.id) {
+        val prompt = state.snackbarPrompt ?: return@LaunchedEffect
+        val res = snackbarHostState.showSnackbar(
+            message = prompt.message,
+            actionLabel = prompt.actionLabel,
+            duration = SnackbarDuration.Short,
+        )
+        if (res == SnackbarResult.ActionPerformed) {
+            viewModel.handleSnackbarAction(prompt)
+        }
+        viewModel.clearSnackbarPrompt()
     }
 
     if (state.initializing) {
@@ -347,7 +362,10 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                     onToggleDone = viewModel::toggleTodoDone,
                     onToggleInProgress = viewModel::toggleInProgress,
                     onToggleFocus = viewModel::toggleFocus,
+                    onToggleParked = viewModel::toggleParked,
                     onToggleSubtask = viewModel::toggleSubtask,
+                    onToggleSingleFocus = viewModel::toggleSingleFocusMode,
+                    onToggleTodayFilters = viewModel::toggleTodayFiltersVisible,
                     onQuickCapture = { text -> viewModel.quickCapture(text) },
                     onDeleteItem = { item -> viewModel.deleteItem(item) {} },
                     onOpenItem = {

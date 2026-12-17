@@ -1,5 +1,6 @@
 (() => {
   const TOKEN_KEY = "getitdone_token";
+  const THEME_KEY = "getitdone_theme";
   const PRIORITY_LABELS = {
     urgent: "Dringend",
     high: "Hoch",
@@ -16,6 +17,8 @@
     token: localStorage.getItem(TOKEN_KEY) || "",
     user: null,
     activeTab: "today",
+    singleFocus: false,
+    todayFiltersVisible: false,
     items: [],
     categories: [],
     users: [],
@@ -27,12 +30,56 @@
 
   const el = (id) => document.getElementById(id);
 
-  function showToast(msg) {
+  function applyTheme(mode) {
+    const resolved =
+      mode ||
+      localStorage.getItem(THEME_KEY) ||
+      (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light");
+    document.documentElement.dataset.theme = resolved;
+    const btn = el("theme-toggle-btn");
+    if (btn) btn.textContent = resolved === "dark" ? "Hell" : "Dunkel";
+  }
+
+  function showToast(msg, actionLabel = "", onAction = null) {
     const box = el("global-toast");
-    box.textContent = msg;
+    box.innerHTML = "";
+    const txt = document.createElement("span");
+    txt.textContent = msg;
+    box.appendChild(txt);
+    if (actionLabel && typeof onAction === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "toast-action";
+      btn.textContent = actionLabel;
+      btn.addEventListener("click", () => {
+        box.classList.add("hidden");
+        onAction();
+      });
+      box.appendChild(btn);
+    }
     box.classList.remove("hidden");
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => box.classList.add("hidden"), 3500);
+    showToast._timer = setTimeout(() => box.classList.add("hidden"), actionLabel ? 5000 : 3500);
+  }
+
+  function isSameLocalDay(iso) {
+    if (!iso) return false;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return false;
+    const now = new Date();
+    return (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    );
+  }
+
+  function buildDefaultPhotoTitle() {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `Foto ${pad(now.getDate())}.${pad(now.getMonth() + 1)}. ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   }
 
   async function api(path, options = {}) {
@@ -192,7 +239,6 @@
     if (isToday) {
       params.set("focus", "true");
       params.set("parked", "false");
-      params.set("done", "false");
     } else if (isTodos) {
       const parkedMode = el("filter-parked").value;
       if (parkedMode === "active") params.set("parked", "false");
@@ -221,6 +267,8 @@
     if (isItemTab) {
       const isToday = tab === "today";
       const isTodoKind = tab === "todos" || isToday;
+      el("today-header-row").classList.toggle("hidden", !isToday);
+      el("items-toolbar").classList.toggle("hidden", isToday && !state.todayFiltersVisible);
       el("show-done-wrap").classList.toggle("hidden", tab !== "todos");
       el("filter-status").classList.toggle("hidden", tab !== "todos");
       el("filter-parked").classList.toggle("hidden", tab !== "todos");
@@ -240,293 +288,323 @@
     }
   }
 
-  function renderItems() {
-    const banner = el("today-banner");
-    if (state.activeTab === "today") {
-      banner.classList.remove("hidden");
-      const count = state.items.length;
-      banner.textContent = count > 3
-        ? `Fokus heute: ${count} Aufgaben aktiv – Tipp: Maximal 3 gleichzeitig halten den Kopf frei.`
-        : `Fokus heute: ${count} / 3 Aufgaben ausgewählt. Nur das Wesentliche im Blick.`;
-    } else {
-      banner.classList.add("hidden");
-    }
+  function renderCard(item) {
+    const card = document.createElement("article");
+    card.className = `item-card prio-${item.priority}${item.done ? " is-done" : ""}`;
 
-    const list = el("items-list");
-    const empty = el("items-empty");
-    list.innerHTML = "";
-    empty.classList.toggle("hidden", state.items.length > 0);
+    const header = document.createElement("div");
+    header.className = "item-header";
 
-    for (const item of state.items) {
-      const card = document.createElement("article");
-      card.className = `item-card prio-${item.priority}${item.done ? " is-done" : ""}`;
-
-      const header = document.createElement("div");
-      header.className = "item-header";
-
-      if (item.kind === "todo") {
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = item.done;
-        cb.title = "Erledigt umschalten";
-        cb.addEventListener("change", async () => {
-          try {
-            await api(`/api/items/${item.id}`, {
-              method: "PATCH",
-              body: JSON.stringify({ done: cb.checked }),
-            });
-            await loadItems();
-          } catch (err) {
-            cb.checked = !cb.checked;
-            showToast(err.message);
-          }
-        });
-        header.appendChild(cb);
-      }
-
-      const titleWrap = document.createElement("div");
-      titleWrap.className = "item-title-wrap";
-      const titleEl = document.createElement("div");
-      titleEl.className = "item-title";
-      appendPlainTextWithLinks(titleEl, item.title);
-      titleWrap.appendChild(titleEl);
-      header.appendChild(titleWrap);
-
-      if (item.kind === "todo") {
-        const inProgBtn = document.createElement("button");
-        inProgBtn.type = "button";
-        inProgBtn.className = "btn btn-sm";
-        const isInProgress = item.status === "in_progress";
-        inProgBtn.textContent = isInProgress ? "In Arbeit ●" : "In Arbeit";
-        inProgBtn.title = "Status 'In Arbeit' umschalten";
-        inProgBtn.addEventListener("click", async () => {
-          try {
-            await api(`/api/items/${item.id}`, {
-              method: "PATCH",
-              body: JSON.stringify({ status: isInProgress ? "open" : "in_progress" }),
-            });
-            await loadItems();
-          } catch (err) {
-            showToast(err.message);
-          }
-        });
-        header.appendChild(inProgBtn);
-
-        const focusBtn = document.createElement("button");
-        focusBtn.type = "button";
-        focusBtn.className = "btn btn-sm";
-        focusBtn.textContent = item.is_focus ? "Heute ★" : "Heute";
-        focusBtn.title = "Für Heute (Fokus) umschalten";
-        focusBtn.addEventListener("click", async () => {
-          try {
-            await api(`/api/items/${item.id}`, {
-              method: "PATCH",
-              body: JSON.stringify({ is_focus: !item.is_focus }),
-            });
-            await loadItems();
-          } catch (err) {
-            showToast(err.message);
-          }
-        });
-        header.appendChild(focusBtn);
-      }
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn btn-sm";
-      editBtn.textContent = "Bearbeiten";
-      editBtn.addEventListener("click", () => openItemModal(item));
-      header.appendChild(editBtn);
-
-      if (item.can_manage_sharing) {
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "btn btn-sm btn-danger-outline";
-        delBtn.textContent = "Löschen";
-        delBtn.addEventListener("click", async () => {
-          if (!confirm(`„${item.title}“ wirklich löschen?`)) return;
-          try {
-            await api(`/api/items/${item.id}`, { method: "DELETE" });
-            await loadItems();
-            showToast("Eintrag gelöscht.");
-          } catch (err) {
-            showToast(err.message);
-          }
-        });
-        header.appendChild(delBtn);
-      }
-      card.appendChild(header);
-
-      if (item.body) {
-        const bodyEl = document.createElement("div");
-        bodyEl.className = "item-body is-collapsed";
-        appendPlainTextWithLinks(bodyEl, item.body);
-        card.appendChild(bodyEl);
-
-        const toggleBtn = document.createElement("button");
-        toggleBtn.type = "button";
-        toggleBtn.className = "link-toggle-btn hidden";
-        toggleBtn.textContent = "Mehr anzeigen";
-
-        const toggleExpand = () => {
-          const collapsed = bodyEl.classList.toggle("is-collapsed");
-          toggleBtn.textContent = collapsed ? "Mehr anzeigen" : "Weniger anzeigen";
-        };
-        toggleBtn.addEventListener("click", toggleExpand);
-        bodyEl.addEventListener("click", (e) => {
-          if (e.target.closest("a") || toggleBtn.classList.contains("hidden")) return;
-          toggleExpand();
-        });
-        card.appendChild(toggleBtn);
-
-        requestAnimationFrame(() => {
-          if (bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
-            toggleBtn.classList.remove("hidden");
-          } else {
-            bodyEl.classList.remove("is-collapsed");
-          }
-        });
-      }
-
-      if (item.kind === "todo" && item.subtasks && item.subtasks.length > 0) {
-        const subBox = document.createElement("div");
-        subBox.className = "subtasks-box";
-        item.subtasks.forEach((sub, idx) => {
-          const row = document.createElement("label");
-          row.className = `subtask-row${sub.done ? " is-done" : ""}`;
-          const scb = document.createElement("input");
-          scb.type = "checkbox";
-          scb.checked = sub.done;
-          scb.addEventListener("change", async () => {
-            const nextSubtasks = item.subtasks.map((s, i) => ({
-              title: s.title,
-              done: i === idx ? scb.checked : s.done,
-            }));
-            try {
+    if (item.kind === "todo") {
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = item.done;
+      cb.title = "Erledigt umschalten";
+      cb.addEventListener("change", async () => {
+        const prevDone = item.done;
+        const prevStatus = item.status || (prevDone ? "done" : "open");
+        try {
+          await api(`/api/items/${item.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ done: cb.checked }),
+          });
+          await loadItems();
+          if (cb.checked) {
+            showToast("Als erledigt markiert", "Rückgängig", async () => {
               await api(`/api/items/${item.id}`, {
                 method: "PATCH",
-                body: JSON.stringify({ subtasks: nextSubtasks }),
+                body: JSON.stringify({ status: prevStatus, done: false }),
               });
               await loadItems();
-            } catch (err) {
-              scb.checked = !scb.checked;
-              showToast(err.message);
-            }
-          });
-          const stxt = document.createElement("span");
-          stxt.textContent = sub.title;
-          row.append(scb, stxt);
-          subBox.appendChild(row);
-        });
-        card.appendChild(subBox);
-      }
-
-      const badges = document.createElement("div");
-      badges.className = "badges-row";
-
-      const prioBadge = document.createElement("span");
-      prioBadge.className = `badge badge-${item.priority}`;
-      prioBadge.textContent = PRIORITY_LABELS[item.priority] || item.priority;
-      badges.appendChild(prioBadge);
-
-      if (item.kind === "todo" && item.status === "in_progress") {
-        const sp = document.createElement("span");
-        sp.className = "badge badge-in-progress";
-        sp.textContent = "In Arbeit";
-        badges.appendChild(sp);
-      }
-
-      if (item.is_focus) {
-        const fb = document.createElement("span");
-        fb.className = "badge badge-focus";
-        fb.textContent = "Heute";
-        badges.appendChild(fb);
-      }
-
-      if (item.is_parked) {
-        const pb = document.createElement("span");
-        pb.className = "badge badge-parked";
-        pb.textContent = "Parkplatz";
-        badges.appendChild(pb);
-      }
-
-      if (item.effort) {
-        const eb = document.createElement("span");
-        eb.className = `badge badge-${item.effort}`;
-        eb.textContent = EFFORT_LABELS[item.effort] || item.effort;
-        badges.appendChild(eb);
-      }
-
-      if (item.due_at) {
-        const dueDate = new Date(item.due_at);
-        const overdue = !item.done && !Number.isNaN(dueDate.getTime()) && dueDate.getTime() < Date.now();
-        const db = document.createElement("span");
-        db.className = `badge ${overdue ? "badge-overdue" : "badge-due"}`;
-        db.textContent = `${overdue ? "Überfällig: " : "Fällig: "}${formatDueDisplay(item.due_at)}`;
-        badges.appendChild(db);
-      }
-
-      if (item.subtasks && item.subtasks.length > 0) {
-        const doneCount = item.subtasks.filter((s) => s.done).length;
-        const sb = document.createElement("span");
-        sb.className = "badge badge-neutral";
-        sb.textContent = `${doneCount}/${item.subtasks.length} Schritte`;
-        badges.appendChild(sb);
-      }
-
-      for (const cat of item.categories) {
-        const cb = document.createElement("span");
-        cb.className = "badge badge-cat";
-        cb.style.backgroundColor = cat.color;
-        cb.textContent = cat.name;
-        badges.appendChild(cb);
-      }
-
-      if (item.assignee) {
-        const ab = document.createElement("span");
-        ab.className = "badge badge-neutral";
-        ab.textContent = `Zugewiesen: ${item.assignee.display_name}`;
-        badges.appendChild(ab);
-      }
-
-      if (item.is_shared) {
-        const sb = document.createElement("span");
-        sb.className = "badge badge-neutral";
-        sb.textContent = "Für alle freigegeben";
-        badges.appendChild(sb);
-      } else if (item.shared_users.length > 0) {
-        const sb = document.createElement("span");
-        sb.className = "badge badge-neutral";
-        sb.textContent = `Geteilt: ${item.shared_users.map((u) => u.display_name).join(", ")}`;
-        badges.appendChild(sb);
-      }
-
-      const ownerNote = document.createElement("span");
-      ownerNote.className = "muted";
-      ownerNote.textContent = `Von ${item.owner.display_name}`;
-      badges.appendChild(ownerNote);
-
-      card.appendChild(badges);
-
-      if (item.attachments.length > 0) {
-        const thumbs = document.createElement("div");
-        thumbs.className = "thumbs-row";
-        for (const att of item.attachments) {
-          const wrap = document.createElement("div");
-          wrap.className = "thumb-wrap";
-          const img = document.createElement("img");
-          img.src = att.url;
-          img.alt = att.original_name;
-          img.loading = "lazy";
-          img.addEventListener("click", () => openImagePreview(att));
-          wrap.appendChild(img);
-          thumbs.appendChild(wrap);
+            });
+          }
+        } catch (err) {
+          cb.checked = !cb.checked;
+          showToast(err.message);
         }
-        card.appendChild(thumbs);
-      }
-
-      list.appendChild(card);
+      });
+      header.appendChild(cb);
     }
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "item-title-wrap";
+    const titleEl = document.createElement("div");
+    titleEl.className = "item-title";
+    appendPlainTextWithLinks(titleEl, item.title);
+    titleWrap.appendChild(titleEl);
+    header.appendChild(titleWrap);
+
+    const menu = document.createElement("details");
+    menu.className = "card-menu";
+    const summary = document.createElement("summary");
+    summary.textContent = "⋮";
+    summary.title = "Aktionen";
+    const panel = document.createElement("div");
+    panel.className = "card-menu-panel";
+
+    const addMenuAction = (label, handler, isDanger = false) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `card-menu-item${isDanger ? " is-danger" : ""}`;
+      btn.textContent = label;
+      btn.addEventListener("click", async () => {
+        menu.open = false;
+        await handler();
+      });
+      panel.appendChild(btn);
+    };
+
+    addMenuAction("Bearbeiten", () => openItemModal(item));
+    if (item.kind === "todo") {
+      const isInProgress = item.status === "in_progress";
+      addMenuAction(
+        isInProgress ? "Status: Offen" : "Status: In Arbeit",
+        async () => {
+          await api(`/api/items/${item.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: isInProgress ? "open" : "in_progress" }),
+          });
+          await loadItems();
+        }
+      );
+      addMenuAction(
+        item.is_focus ? "Aus Heute entfernen" : "Für Heute einplanen",
+        async () => {
+          await api(`/api/items/${item.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ is_focus: !item.is_focus }),
+          });
+          await loadItems();
+        }
+      );
+      addMenuAction(
+        item.is_parked ? "Aus Parkplatz holen" : "Auf Parkplatz schieben",
+        async () => {
+          await api(`/api/items/${item.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ is_parked: !item.is_parked }),
+          });
+          await loadItems();
+        }
+      );
+    }
+    if (item.can_manage_sharing) {
+      addMenuAction(
+        "Löschen",
+        async () => {
+          if (!confirm(`„${item.title}“ wirklich löschen?`)) return;
+          await api(`/api/items/${item.id}`, { method: "DELETE" });
+          await loadItems();
+          showToast("Eintrag gelöscht.");
+        },
+        true
+      );
+    }
+
+    menu.append(summary, panel);
+    header.appendChild(menu);
+    card.appendChild(header);
+
+    if (item.body) {
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "item-body is-collapsed";
+      appendPlainTextWithLinks(bodyEl, item.body);
+      card.appendChild(bodyEl);
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "link-toggle-btn hidden";
+      toggleBtn.textContent = "Mehr anzeigen";
+
+      const toggleExpand = () => {
+        const collapsed = bodyEl.classList.toggle("is-collapsed");
+        toggleBtn.textContent = collapsed ? "Mehr anzeigen" : "Weniger anzeigen";
+      };
+      toggleBtn.addEventListener("click", toggleExpand);
+      bodyEl.addEventListener("click", (e) => {
+        if (e.target.closest("a") || toggleBtn.classList.contains("hidden")) return;
+        toggleExpand();
+      });
+      card.appendChild(toggleBtn);
+
+      requestAnimationFrame(() => {
+        if (bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+          toggleBtn.classList.remove("hidden");
+        } else {
+          bodyEl.classList.remove("is-collapsed");
+        }
+      });
+    }
+
+    if (item.kind === "todo" && item.subtasks && item.subtasks.length > 0) {
+      const subBox = document.createElement("div");
+      subBox.className = "subtasks-box";
+      item.subtasks.forEach((sub, idx) => {
+        const row = document.createElement("label");
+        row.className = `subtask-row${sub.done ? " is-done" : ""}`;
+        const scb = document.createElement("input");
+        scb.type = "checkbox";
+        scb.checked = sub.done;
+        scb.addEventListener("change", async () => {
+          const nextSubtasks = item.subtasks.map((s, i) => ({
+            title: s.title,
+            done: i === idx ? scb.checked : s.done,
+          }));
+          try {
+            await api(`/api/items/${item.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ subtasks: nextSubtasks }),
+            });
+            await loadItems();
+            if (!item.done && nextSubtasks.every((s) => s.done)) {
+              showToast("Alle Schritte erledigt!", "Todo abschließen", async () => {
+                await api(`/api/items/${item.id}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({ done: true }),
+                });
+                await loadItems();
+              });
+            }
+          } catch (err) {
+            scb.checked = !scb.checked;
+            showToast(err.message);
+          }
+        });
+        const stxt = document.createElement("span");
+        stxt.textContent = sub.title;
+        row.append(scb, stxt);
+        subBox.appendChild(row);
+      });
+      card.appendChild(subBox);
+    }
+
+    const badges = document.createElement("div");
+    badges.className = "badges-row";
+
+    if (item.kind === "todo" && item.status === "in_progress") {
+      const sp = document.createElement("span");
+      sp.className = "badge badge-in-progress";
+      sp.textContent = "In Arbeit";
+      badges.appendChild(sp);
+    }
+
+    if (item.is_parked) {
+      const pb = document.createElement("span");
+      pb.className = "badge badge-parked";
+      pb.textContent = "Parkplatz";
+      badges.appendChild(pb);
+    }
+
+    if (item.due_at) {
+      const dueDate = new Date(item.due_at);
+      const overdue = !item.done && !Number.isNaN(dueDate.getTime()) && dueDate.getTime() < Date.now();
+      const db = document.createElement("span");
+      db.className = `badge ${overdue ? "badge-overdue" : "badge-due"}`;
+      db.textContent = `${overdue ? "Überfällig: " : "Fällig: "}${formatDueDisplay(item.due_at)}`;
+      badges.appendChild(db);
+    }
+
+    if (item.effort === "quick") {
+      const eb = document.createElement("span");
+      eb.className = "badge badge-quick";
+      eb.textContent = "< 5 Min";
+      badges.appendChild(eb);
+    }
+
+    if (item.subtasks && item.subtasks.length > 0) {
+      const doneCount = item.subtasks.filter((s) => s.done).length;
+      const sb = document.createElement("span");
+      sb.className = "badge badge-neutral";
+      sb.textContent = `${doneCount}/${item.subtasks.length}`;
+      badges.appendChild(sb);
+    }
+
+    const visibleCats = item.categories.slice(0, 2);
+    for (const cat of visibleCats) {
+      const cb = document.createElement("span");
+      cb.className = "badge badge-cat";
+      cb.style.backgroundColor = cat.color;
+      cb.textContent = cat.name;
+      badges.appendChild(cb);
+    }
+    if (item.categories.length > 2) {
+      const more = document.createElement("span");
+      more.className = "badge badge-neutral";
+      more.textContent = `+${item.categories.length - 2}`;
+      badges.appendChild(more);
+    }
+
+    if (item.assignee) {
+      const ab = document.createElement("span");
+      ab.className = "badge badge-neutral";
+      ab.textContent = `→ ${item.assignee.display_name}`;
+      badges.appendChild(ab);
+    }
+
+    if (badges.childElementCount > 0) {
+      card.appendChild(badges);
+    }
+
+    if (item.attachments.length > 0) {
+      const thumbs = document.createElement("div");
+      thumbs.className = "thumbs-row";
+      for (const att of item.attachments) {
+        const wrap = document.createElement("div");
+        wrap.className = "thumb-wrap";
+        const img = document.createElement("img");
+        img.src = att.url;
+        img.alt = att.original_name;
+        img.loading = "lazy";
+        img.addEventListener("click", () => openImagePreview(att));
+        wrap.appendChild(img);
+        thumbs.appendChild(wrap);
+      }
+      card.appendChild(thumbs);
+    }
+
+    return card;
+  }
+
+  function renderItems() {
+    const list = el("items-list");
+    const doneSection = el("today-done-section");
+    const doneList = el("today-done-list");
+    const empty = el("items-empty");
+    list.innerHTML = "";
+    doneList.innerHTML = "";
+
+    const isToday = state.activeTab === "today";
+    let primaryItems = state.items;
+    let doneTodayItems = [];
+
+    if (isToday) {
+      primaryItems = state.items.filter((i) => !i.done);
+      doneTodayItems = state.items.filter((i) => i.done && isSameLocalDay(i.updated_at));
+      const count = primaryItems.length;
+      el("today-banner-text").textContent = count > 3
+        ? `Fokus heute: ${count} offen (Tipp: max. 3 halten den Kopf frei)`
+        : `Fokus heute: ${count} / 3 Aufgaben${doneTodayItems.length ? ` • ${doneTodayItems.length} heute geschafft` : ""}`;
+      el("single-focus-btn").textContent = state.singleFocus ? "Alle 3 zeigen" : "Einzel-Fokus";
+      if (state.singleFocus && primaryItems.length > 1) {
+        primaryItems = [primaryItems[0]];
+      }
+    }
+
+    for (const item of primaryItems) {
+      list.appendChild(renderCard(item));
+    }
+
+    if (isToday && doneTodayItems.length > 0) {
+      doneSection.classList.remove("hidden");
+      el("today-done-heading").textContent = `Heute geschafft (${doneTodayItems.length})`;
+      for (const item of doneTodayItems) {
+        doneList.appendChild(renderCard(item));
+      }
+    } else {
+      doneSection.classList.add("hidden");
+    }
+
+    empty.classList.toggle("hidden", primaryItems.length > 0 || doneTodayItems.length > 0);
   }
 
   function openImagePreview(att) {
@@ -572,12 +650,17 @@
     el("item-priority").value = item ? item.priority : "medium";
     el("item-title").value = item ? item.title : "";
     el("item-body").value = item ? item.body : "";
-    el("item-status").value = item ? (item.status || (item.done ? "done" : "open")) : "open";
+    const resolvedStatus = item
+      ? item.is_parked
+        ? "parked"
+        : (item.status || (item.done ? "done" : "open"))
+      : "open";
+    el("item-status").value = resolvedStatus;
     el("item-is-shared").checked = item ? item.is_shared : false;
     el("item-effort").value = item?.effort || "";
     el("item-is-focus").checked = item ? item.is_focus : (isNew && state.activeTab === "today");
-    el("item-is-parked").checked = item ? item.is_parked : false;
     el("item-due-at").value = item?.due_at ? formatDueLocalInput(item.due_at) : "";
+    el("item-advanced-details").open = false;
 
     el("item-subtasks-list").innerHTML = "";
     if (item && item.subtasks) {
@@ -649,7 +732,8 @@
   function updateKindVisibility() {
     const isTodo = el("item-kind").value === "todo";
     el("item-done-wrap").classList.toggle("hidden", !isTodo);
-    el("item-focus-parked-wrap").classList.toggle("hidden", !isTodo);
+    el("item-focus-wrap").classList.toggle("hidden", !isTodo);
+    el("item-effort-wrap").classList.toggle("hidden", !isTodo);
     el("item-due-wrap").classList.toggle("hidden", !isTodo);
     el("item-subtasks-section").classList.toggle("hidden", !isTodo);
   }
@@ -961,16 +1045,37 @@
     }
   });
 
+  el("theme-toggle-btn").addEventListener("click", () => {
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    const next = current === "dark" ? "light" : "dark";
+    localStorage.setItem(THEME_KEY, next);
+    applyTheme(next);
+  });
+
+  el("single-focus-btn").addEventListener("click", () => {
+    state.singleFocus = !state.singleFocus;
+    renderItems();
+  });
+
+  el("today-filters-toggle").addEventListener("click", () => {
+    state.todayFiltersVisible = !state.todayFiltersVisible;
+    el("items-toolbar").classList.toggle("hidden", !state.todayFiltersVisible);
+  });
+
   el("new-item-btn").addEventListener("click", () => openItemModal(null));
   el("item-clear-due-btn").addEventListener("click", () => {
     el("item-due-at").value = "";
   });
   el("item-add-subtask-btn").addEventListener("click", () => addSubtaskEditorRow("", false));
   el("item-is-focus").addEventListener("change", () => {
-    if (el("item-is-focus").checked) el("item-is-parked").checked = false;
+    if (el("item-is-focus").checked && el("item-status").value === "parked") {
+      el("item-status").value = "open";
+    }
   });
-  el("item-is-parked").addEventListener("change", () => {
-    if (el("item-is-parked").checked) el("item-is-focus").checked = false;
+  el("item-status").addEventListener("change", () => {
+    if (el("item-status").value === "parked") {
+      el("item-is-focus").checked = false;
+    }
   });
   el("item-kind").addEventListener("change", updateKindVisibility);
   el("item-modal-close").addEventListener("click", () => {
@@ -1193,16 +1298,32 @@
       }))
       .filter((s) => s.title.length > 0);
 
-    const itemStatus = el("item-status").value;
+    const rawStatus = el("item-status").value;
+    const isParked = rawStatus === "parked";
+    const itemStatus = isParked ? "open" : rawStatus;
+    let title = el("item-title").value.trim();
+    const hasImages =
+      state.pendingFiles.length > 0 ||
+      Boolean(state.editingItem && state.editingItem.attachments && state.editingItem.attachments.length > 0);
+    if (!title) {
+      if (hasImages) {
+        title = buildDefaultPhotoTitle();
+      } else {
+        el("item-form-error").textContent = "Bitte einen Titel eingeben oder ein Bild anhängen.";
+        el("item-form-error").classList.remove("hidden");
+        return;
+      }
+    }
+
     const payload = {
       kind: el("item-kind").value,
-      title: el("item-title").value.trim(),
+      title,
       body: el("item-body").value,
       priority: el("item-priority").value,
       status: itemStatus,
       done: itemStatus === "done",
-      is_focus: el("item-is-focus").checked,
-      is_parked: el("item-is-parked").checked,
+      is_focus: isParked ? false : el("item-is-focus").checked,
+      is_parked: isParked,
       effort: effortVal,
       due_at: dueAtIso,
       subtasks,
@@ -1325,5 +1446,12 @@
     }
   });
 
+  document.addEventListener("click", (e) => {
+    document.querySelectorAll("details.card-menu[open]").forEach((d) => {
+      if (!d.contains(e.target)) d.open = false;
+    });
+  });
+
+  applyTheme();
   bootstrapSession();
 })();

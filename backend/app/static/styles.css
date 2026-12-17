@@ -1,8 +1,10 @@
 :root {
   --bg: #f4f6f8;
   --surface: #ffffff;
+  --surface-subtle: #f8fafc;
   --border: #dce1e7;
   --text: #18212f;
+  --text-body: #273244;
   --muted: #5d6b7e;
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
@@ -11,7 +13,26 @@
   --high: #ea580c;
   --medium: #2563eb;
   --low: #64748b;
+  --focus-bg: #eff6ff;
+  --focus-border: #bfdbfe;
+  --focus-text: #1e3a8a;
   --radius: 10px;
+}
+
+[data-theme="dark"] {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-subtle: #162033;
+  --border: #334155;
+  --text: #e2e8f0;
+  --text-body: #cbd5e1;
+  --muted: #94a3b8;
+  --primary: #60a5fa;
+  --primary-hover: #3b82f6;
+  --danger: #f87171;
+  --focus-bg: #172554;
+  --focus-border: #1e40af;
+  --focus-text: #bfdbfe;
 }
 
 * {
@@ -129,6 +150,7 @@ body {
 input[type="text"],
 input[type="password"],
 input[type="search"],
+input[type="datetime-local"],
 select,
 textarea {
   width: 100%;
@@ -137,7 +159,7 @@ textarea {
   border-radius: 8px;
   font: inherit;
   color: var(--text);
-  background: #fff;
+  background: var(--surface);
 }
 
 textarea {
@@ -263,7 +285,7 @@ textarea {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 0.95rem;
-  color: #273244;
+  color: var(--text-body);
 }
 
 .item-body.is-collapsed {
@@ -319,13 +341,18 @@ textarea {
 .badge-deep { background: #ede9fe; color: #5b21b6; }
 
 .focus-banner {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
+  background: var(--focus-bg);
+  border: 1px solid var(--focus-border);
+  color: var(--focus-text);
   padding: 10px 14px;
   border-radius: var(--radius);
   margin-bottom: 12px;
   font-size: 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }
 
 .subtasks-box {
@@ -333,7 +360,7 @@ textarea {
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  background: #f8fafc;
+  background: var(--surface-subtle);
   border-radius: 8px;
 }
 
@@ -379,11 +406,101 @@ textarea {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
   font-size: 0.88rem;
   color: var(--text);
   outline: none;
   cursor: text;
+}
+
+.image-dropzone {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  background: var(--surface-subtle);
+}
+
+.advanced-details {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+}
+
+.advanced-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.card-menu {
+  position: relative;
+}
+
+.card-menu summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.card-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.card-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 170px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 30;
+}
+
+.card-menu-item {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.card-menu-item:hover {
+  background: var(--surface-subtle);
+}
+
+.card-menu-item.is-danger {
+  color: var(--danger);
 }
 
 .paste-box:focus {
@@ -479,11 +596,30 @@ textarea {
 }
 
 .toast {
-  background: #18212f;
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  background: #0f172a;
   color: #fff;
-  padding: 10px 14px;
-  border-radius: 8px;
-  margin-bottom: 12px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.toast-action {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: #93c5fd;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .empty-state {

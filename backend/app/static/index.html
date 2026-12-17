@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GetItDone – Notizen &amp; Todos</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217a" />
 </head>
 <body>
   <div id="app">
@@ -42,7 +42,10 @@
             <button type="button" id="admin-tab-btn" class="tab-btn hidden" data-tab="admin">Benutzer</button>
             <button type="button" class="tab-btn" data-tab="account">Passwort</button>
           </nav>
-          <button type="button" id="logout-btn" class="btn btn-ghost">Abmelden</button>
+          <div class="badges-row">
+            <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-sm" title="Farbschema umschalten">Dunkel</button>
+            <button type="button" id="logout-btn" class="btn btn-ghost">Abmelden</button>
+          </div>
         </div>
       </header>
 
@@ -60,12 +63,20 @@
               autocomplete="off"
             />
             <button type="submit" class="btn btn-primary">+</button>
+            <button type="button" id="new-item-btn" class="btn">+ Detail</button>
           </form>
 
-          <div class="toolbar card">
+          <div id="today-header-row" class="focus-banner hidden">
+            <span id="today-banner-text"></span>
+            <div class="badges-row">
+              <button type="button" id="single-focus-btn" class="btn btn-sm">Einzel-Fokus</button>
+              <button type="button" id="today-filters-toggle" class="btn btn-sm">Filter ▾</button>
+            </div>
+          </div>
+
+          <div id="items-toolbar" class="toolbar card">
             <div class="toolbar-row">
               <input type="search" id="filter-query" placeholder="Suche in Titel, Text oder URL..." />
-              <button type="button" id="new-item-btn" class="btn btn-primary">+ Neu</button>
             </div>
             <div class="toolbar-row filters-row">
               <select id="filter-scope" aria-label="Sichtbarkeit">
@@ -113,8 +124,11 @@
             </div>
           </div>
 
-          <div id="today-banner" class="focus-banner hidden"></div>
           <div id="items-list" class="items-grid"></div>
+          <div id="today-done-section" class="hidden" style="margin-top: 18px;">
+            <div class="muted" id="today-done-heading" style="font-weight: 600; margin-bottom: 8px;"></div>
+            <div id="today-done-list" class="items-grid"></div>
+          </div>
           <div id="items-empty" class="empty-state hidden">Keine Einträge gefunden.</div>
         </section>
 
@@ -199,54 +213,32 @@
               <option value="note">Notiz</option>
             </select>
           </label>
-          <label class="field">
-            <span>Priorität</span>
-            <select id="item-priority">
-              <option value="urgent">Dringend</option>
-              <option value="high">Hoch</option>
-              <option value="medium" selected>Mittel</option>
-              <option value="low">Niedrig</option>
+          <label class="field" id="item-done-wrap">
+            <span>Status</span>
+            <select id="item-status">
+              <option value="open">Offen</option>
+              <option value="in_progress">In Arbeit</option>
+              <option value="parked">Parkplatz (Irgendwann)</option>
+              <option value="done">Erledigt</option>
             </select>
           </label>
         </div>
 
         <label class="field">
-          <span>Titel</span>
-          <input type="text" id="item-title" maxlength="200" required />
+          <span>Titel (bei Foto optional)</span>
+          <input type="text" id="item-title" maxlength="200" placeholder="Kurzbeschreibung..." />
         </label>
 
         <label class="field">
           <span>Reintext &amp; URLs (keine Formatierung)</span>
-          <textarea id="item-body" rows="6" placeholder="Text oder https://... URLs eingeben"></textarea>
+          <textarea id="item-body" rows="5" placeholder="Text oder https://... URLs eingeben"></textarea>
         </label>
 
-        <div class="grid-2">
-          <label class="field">
-            <span>Aufwand</span>
-            <select id="item-effort">
-              <option value="">Standard</option>
-              <option value="quick">&lt; 5 Min</option>
-              <option value="deep">Fokus nötig</option>
-            </select>
+        <div id="item-focus-wrap" class="stack-sm">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="item-is-focus" />
+            <span>Für Heute einplanen (Fokus)</span>
           </label>
-          <div id="item-focus-parked-wrap" class="stack-sm" style="justify-content: center;">
-            <label class="checkbox-inline">
-              <input type="checkbox" id="item-is-focus" />
-              <span>Für Heute markieren (Fokus)</span>
-            </label>
-            <label class="checkbox-inline">
-              <input type="checkbox" id="item-is-parked" />
-              <span>Auf Parkplatz (Irgendwann)</span>
-            </label>
-          </div>
-        </div>
-
-        <div id="item-due-wrap" class="field">
-          <span>Erinnerung / Fälligkeit (optional)</span>
-          <div class="inline-form">
-            <input type="datetime-local" id="item-due-at" />
-            <button type="button" id="item-clear-due-btn" class="btn btn-sm">Leeren</button>
-          </div>
         </div>
 
         <div id="item-subtasks-section" class="field">
@@ -255,39 +247,6 @@
             <button type="button" id="item-add-subtask-btn" class="btn btn-sm">+ Schritt</button>
           </div>
           <div id="item-subtasks-list" class="stack-sm"></div>
-        </div>
-
-        <div class="field">
-          <span>Kategorien</span>
-          <div id="item-categories-picker" class="chips-picker"></div>
-        </div>
-
-        <div class="grid-2">
-          <label class="field">
-            <span>Aufgabe vergeben an</span>
-            <select id="item-assignee">
-              <option value="">Niemand</option>
-            </select>
-          </label>
-          <label class="field" id="item-done-wrap">
-            <span>Status</span>
-            <select id="item-status">
-              <option value="open">Offen</option>
-              <option value="in_progress">In Arbeit</option>
-              <option value="done">Erledigt</option>
-            </select>
-          </label>
-        </div>
-
-        <div id="item-sharing-section" class="stack-sm">
-          <label class="checkbox-inline">
-            <input type="checkbox" id="item-is-shared" />
-            <span>Für alle Benutzer freigeben (gemeinsam)</span>
-          </label>
-          <div class="field">
-            <span>Oder gezielt teilen mit</span>
-            <div id="item-share-users-picker" class="chips-picker"></div>
-          </div>
         </div>
 
         <div class="field">
@@ -310,6 +269,62 @@
           <div id="item-pending-images" class="thumbs-row"></div>
           <div id="item-existing-images" class="thumbs-row"></div>
         </div>
+
+        <details id="item-advanced-details" class="advanced-details">
+          <summary id="item-advanced-summary">Weitere Optionen (Prio, Kategorien, Fälligkeit, Teilen)</summary>
+          <div class="stack" style="margin-top: 12px;">
+            <div class="grid-2">
+              <label class="field">
+                <span>Priorität</span>
+                <select id="item-priority">
+                  <option value="urgent">Dringend</option>
+                  <option value="high">Hoch</option>
+                  <option value="medium" selected>Mittel</option>
+                  <option value="low">Niedrig</option>
+                </select>
+              </label>
+              <label class="field" id="item-effort-wrap">
+                <span>Aufwand</span>
+                <select id="item-effort">
+                  <option value="">Standard</option>
+                  <option value="quick">&lt; 5 Min</option>
+                  <option value="deep">Fokus nötig</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="item-due-wrap" class="field">
+              <span>Erinnerung / Fälligkeit (optional)</span>
+              <div class="inline-form">
+                <input type="datetime-local" id="item-due-at" />
+                <button type="button" id="item-clear-due-btn" class="btn btn-sm">Leeren</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span>Kategorien</span>
+              <div id="item-categories-picker" class="chips-picker"></div>
+            </div>
+
+            <label class="field">
+              <span>Aufgabe vergeben an</span>
+              <select id="item-assignee">
+                <option value="">Niemand</option>
+              </select>
+            </label>
+
+            <div id="item-sharing-section" class="stack-sm">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="item-is-shared" />
+                <span>Für alle Benutzer freigeben (gemeinsam)</span>
+              </label>
+              <div class="field">
+                <span>Oder gezielt teilen mit</span>
+                <div id="item-share-users-picker" class="chips-picker"></div>
+              </div>
+            </div>
+          </div>
+        </details>
 
         <div id="item-form-error" class="error-box hidden"></div>
 
@@ -334,6 +349,6 @@
     </dialog>
   </div>
 
-  <script src="/static/app.js?v=20261216e"></script>
+  <script src="/static/app.js?v=20261217a"></script>
 </body>
 </html>

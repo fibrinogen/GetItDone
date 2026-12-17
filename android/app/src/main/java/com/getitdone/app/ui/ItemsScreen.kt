@@ -27,11 +27,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -62,7 +60,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -98,7 +98,10 @@ fun ItemsScreen(
     onToggleDone: (Item) -> Unit,
     onToggleInProgress: (Item) -> Unit,
     onToggleFocus: (Item) -> Unit,
+    onToggleParked: (Item) -> Unit,
     onToggleSubtask: (Item, Int) -> Unit,
+    onToggleSingleFocus: () -> Unit,
+    onToggleTodayFilters: () -> Unit,
     onQuickCapture: (String) -> Unit,
     onDeleteItem: (Item) -> Unit,
     onOpenItem: (Item) -> Unit,
@@ -113,6 +116,21 @@ fun ItemsScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showParkedMenu by remember { mutableStateOf(false) }
 
+    val isToday = state.activeTab == AppTab.TODAY
+    val openTodayItems = remember(state.items, isToday) {
+        if (isToday) state.items.filter { !it.done } else state.items
+    }
+    val doneTodayItems = remember(state.items, isToday) {
+        if (isToday) state.items.filter { it.done } else emptyList()
+    }
+    val displayedPrimary = remember(openTodayItems, isToday, state.singleFocusMode) {
+        if (isToday && state.singleFocusMode && openTodayItems.size > 1) {
+            listOf(openTodayItems.first())
+        } else {
+            openTodayItems
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.loading) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -124,27 +142,6 @@ fun ItemsScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.activeTab == AppTab.TODAY) {
-                Surface(
-                    color = Color(0xFFEFF6FF),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    val count = state.items.size
-                    val msg = if (count > 3) {
-                        "Fokus heute: $count Aufgaben – Tipp: Maximal 3 gleichzeitig halten den Kopf frei."
-                    } else {
-                        "Fokus heute: $count / 3 Aufgaben ausgewählt. Nur das Wesentliche im Blick."
-                    }
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF1E3A8A),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
-                }
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +177,47 @@ fun ItemsScreen(
                 }
             }
 
-            OutlinedTextField(
+            if (isToday) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        val openCount = openTodayItems.size
+                        val doneCount = doneTodayItems.size
+                        val summary = buildString {
+                            append("Fokus: $openCount / 3")
+                            if (doneCount > 0) append(" • $doneCount geschafft")
+                        }
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(
+                                selected = state.singleFocusMode,
+                                onClick = onToggleSingleFocus,
+                                label = { Text(if (state.singleFocusMode) "Alle 3" else "1-Fokus") },
+                            )
+                            IconButton(onClick = onToggleTodayFilters) {
+                                Icon(Icons.Default.FilterList, contentDescription = "Filter ein-/ausblenden")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isToday || state.todayFiltersVisible) {
+                OutlinedTextField(
                 value = state.filterQuery,
                 onValueChange = { q ->
                     onUpdateFilters(
@@ -494,9 +531,10 @@ fun ItemsScreen(
                     )
                 }
             }
+            }
         }
 
-        if (state.items.isEmpty() && !state.loading) {
+        if (displayedPrimary.isEmpty() && doneTodayItems.isEmpty() && !state.loading) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -504,8 +542,8 @@ fun ItemsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (state.activeTab == AppTab.TODAY) {
-                        "Für heute ist noch nichts ausgewählt. Markiere wichtige Todos mit dem Stern für deinen Fokus."
+                    text = if (isToday) {
+                        "Für heute ist noch nichts ausgewählt. Nutze Brain Dump oben oder plane Todos über das ⋮-Menü ein."
                     } else {
                         "Keine Einträge gefunden."
                     },
@@ -519,18 +557,43 @@ fun ItemsScreen(
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(state.items, key = { it.id }) { item ->
+                items(displayedPrimary, key = { it.id }) { item ->
                     ItemCard(
                         item = item,
                         onToggleDone = { onToggleDone(item) },
                         onToggleInProgress = { onToggleInProgress(item) },
                         onToggleFocus = { onToggleFocus(item) },
+                        onToggleParked = { onToggleParked(item) },
                         onToggleSubtask = { idx -> onToggleSubtask(item, idx) },
                         onDelete = { itemToDelete = item },
                         onClick = { onOpenItem(item) },
                         onImageClick = { previewAttachment = it },
                         loadBitmap = loadBitmap,
                     )
+                }
+                if (isToday && doneTodayItems.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Heute geschafft (${doneTodayItems.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(doneTodayItems, key = { "done_${it.id}" }) { item ->
+                        ItemCard(
+                            item = item,
+                            onToggleDone = { onToggleDone(item) },
+                            onToggleInProgress = { onToggleInProgress(item) },
+                            onToggleFocus = { onToggleFocus(item) },
+                            onToggleParked = { onToggleParked(item) },
+                            onToggleSubtask = { idx -> onToggleSubtask(item, idx) },
+                            onDelete = { itemToDelete = item },
+                            onClick = { onOpenItem(item) },
+                            onImageClick = { previewAttachment = it },
+                            loadBitmap = loadBitmap,
+                        )
+                    }
                 }
                 item { Spacer(modifier = Modifier.height(80.dp)) }
             }
@@ -574,12 +637,16 @@ private fun ItemCard(
     onToggleDone: () -> Unit,
     onToggleInProgress: () -> Unit,
     onToggleFocus: () -> Unit,
+    onToggleParked: () -> Unit,
     onToggleSubtask: (Int) -> Unit,
     onDelete: () -> Unit,
     onClick: () -> Unit,
     onImageClick: (Attachment) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
 ) {
+    val haptics = LocalHapticFeedback.current
+    var showMenu by remember { mutableStateOf(false) }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -591,7 +658,7 @@ private fun ItemCard(
             Box(
                 modifier = Modifier
                     .width(5.dp)
-                    .height(100.dp)
+                    .height(92.dp)
                     .background(priorityColor(item.priority)),
             )
 
@@ -603,12 +670,15 @@ private fun ItemCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (item.kind == ItemKind.TODO) {
                         Checkbox(
                             checked = item.done,
-                            onCheckedChange = { onToggleDone() },
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleDone()
+                            },
                         )
                     }
                     PlainTextWithUrls(
@@ -619,33 +689,74 @@ private fun ItemCard(
                         ),
                         modifier = Modifier.weight(1f),
                     )
-                    if (item.kind == ItemKind.TODO) {
-                        IconButton(onClick = onToggleInProgress) {
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "In Arbeit umschalten",
-                                tint = if (item.status == TodoStatus.IN_PROGRESS) {
-                                    Color(0xFF0E7490)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                        IconButton(onClick = onToggleFocus) {
-                            Icon(
-                                imageVector = if (item.isFocus) Icons.Default.Star else Icons.Default.StarBorder,
-                                contentDescription = "Für Heute markieren",
-                                tint = if (item.isFocus) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (item.canManageSharing) {
-                        IconButton(onClick = onDelete) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Eintrag löschen",
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Aktionen",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Bearbeiten") },
+                                onClick = {
+                                    showMenu = false
+                                    onClick()
+                                },
+                            )
+                            if (item.kind == ItemKind.TODO) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (item.status == TodoStatus.IN_PROGRESS) "Status: Offen"
+                                            else "Status: In Arbeit"
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onToggleInProgress()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (item.isFocus) "Aus Heute entfernen"
+                                            else "Für Heute einplanen"
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onToggleFocus()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (item.isParked) "Aus Parkplatz holen"
+                                            else "Auf Parkplatz schieben"
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onToggleParked()
+                                    },
+                                )
+                            }
+                            if (item.canManageSharing) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("Löschen", color = MaterialTheme.colorScheme.error)
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onDelete()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -716,21 +827,11 @@ private fun ItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    BadgePill(text = item.priority.label, background = priorityColor(item.priority))
                     if (item.kind == ItemKind.TODO && item.status == TodoStatus.IN_PROGRESS) {
                         BadgePill(text = TodoStatus.IN_PROGRESS.label, background = Color(0xFF0E7490))
                     }
-                    if (item.isFocus) {
-                        BadgePill(text = "Heute", background = Color(0xFFD97706))
-                    }
                     if (item.isParked) {
                         BadgePill(text = "Parkplatz", background = Color(0xFF64748B))
-                    }
-                    item.effort?.let { eff ->
-                        BadgePill(
-                            text = eff.label,
-                            background = if (eff == EffortLevel.QUICK) Color(0xFF16A34A) else Color(0xFF7C3AED),
-                        )
                     }
                     if (!item.dueAt.isNullOrBlank()) {
                         val overdue = ReminderScheduler.isOverdue(item.dueAt, item.done)
@@ -742,28 +843,29 @@ private fun ItemCard(
                             )
                         }
                     }
+                    if (item.effort == EffortLevel.QUICK) {
+                        BadgePill(text = EffortLevel.QUICK.label, background = Color(0xFF16A34A))
+                    }
                     if (item.subtasks.isNotEmpty()) {
                         val doneCount = item.subtasks.count { it.done }
                         BadgePill(
-                            text = "$doneCount/${item.subtasks.size} Schritte",
+                            text = "$doneCount/${item.subtasks.size}",
                             background = Color(0xFF475569),
                         )
                     }
-                    item.categories.forEach { cat ->
+                    item.categories.take(2).forEach { cat ->
                         BadgePill(text = cat.name, background = parseHexColor(cat.color))
+                    }
+                    if (item.categories.size > 2) {
+                        BadgePill(
+                            text = "+${item.categories.size - 2}",
+                            background = Color(0xFF64748B),
+                        )
                     }
                     if (item.assignee != null) {
                         AssistChip(
                             onClick = onClick,
-                            label = { Text("An: ${item.assignee.displayName}") },
-                        )
-                    }
-                    if (item.isShared) {
-                        AssistChip(onClick = onClick, label = { Text("Für alle") })
-                    } else if (item.sharedUsers.isNotEmpty()) {
-                        AssistChip(
-                            onClick = onClick,
-                            label = { Text("Geteilt (${item.sharedUsers.size})") },
+                            label = { Text("→ ${item.assignee.displayName}") },
                         )
                     }
                     if (item.pendingSync) {

@@ -49,6 +49,15 @@ enum class AppTab {
     ADMIN,
 }
 
+data class SnackbarPrompt(
+    val id: Long = System.nanoTime(),
+    val message: String,
+    val actionLabel: String? = null,
+    val actionItemId: Int? = null,
+    val restoreStatus: TodoStatus? = null,
+    val completeItem: Boolean = false,
+)
+
 data class AppUiState(
     val initializing: Boolean = true,
     val loggedIn: Boolean = false,
@@ -59,6 +68,8 @@ data class AppUiState(
     val isOnline: Boolean = true,
     val isSyncing: Boolean = false,
     val pendingCount: Int = 0,
+    val singleFocusMode: Boolean = false,
+    val todayFiltersVisible: Boolean = false,
     val serverUrl: String = "http://10.0.2.2:8080",
     val token: String = "",
     val lastUsername: String = "",
@@ -80,6 +91,7 @@ data class AppUiState(
     val loading: Boolean = false,
     val errorMessage: String? = null,
     val toastMessage: String? = null,
+    val snackbarPrompt: SnackbarPrompt? = null,
     val pendingShare: ShareImportPayload? = null,
     val pendingQuickCapture: Boolean = false,
     val pendingCameraCapture: Boolean = false,
@@ -249,6 +261,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearToast() {
         _uiState.update { it.copy(toastMessage = null) }
+    }
+
+    fun clearSnackbarPrompt() {
+        _uiState.update { it.copy(snackbarPrompt = null) }
+    }
+
+    fun toggleSingleFocusMode() {
+        _uiState.update { it.copy(singleFocusMode = !it.singleFocusMode) }
+    }
+
+    fun toggleTodayFiltersVisible() {
+        _uiState.update { it.copy(todayFiltersVisible = !it.todayFiltersVisible) }
     }
 
     fun unlockApp() {
@@ -543,9 +567,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleTodoDone(item: Item) {
+        val prevStatus = item.status
+        val becomingDone = !item.done
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 localDb.enqueueToggleDone(item)
+            }
+            if (becomingDone) {
+                _uiState.update {
+                    it.copy(
+                        snackbarPrompt = SnackbarPrompt(
+                            message = "Als erledigt markiert",
+                            actionLabel = "Rückgängig",
+                            actionItemId = item.id,
+                            restoreStatus = prevStatus,
+                        )
+                    )
+                }
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun handleSnackbarAction(prompt: SnackbarPrompt) {
+        val itemId = prompt.actionItemId ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val target = localDb.getCachedItem(itemId) ?: return@withContext
+                when {
+                    prompt.completeItem -> localDb.enqueueSetDoneAndStatus(target, TodoStatus.DONE)
+                    prompt.restoreStatus != null -> localDb.enqueueSetDoneAndStatus(target, prompt.restoreStatus)
+                }
             }
             reloadFromLocalDb()
             syncNow(silent = true)
@@ -556,6 +609,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 localDb.enqueueToggleInProgress(item)
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun toggleParked(item: Item) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueToggleParked(item)
             }
             reloadFromLocalDb()
             syncNow(silent = true)
@@ -574,8 +637,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleSubtask(item: Item, index: Int) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val updated = withContext(Dispatchers.IO) {
                 localDb.enqueueToggleSubtask(item, index)
+            }
+            if (!updated.done && updated.subtasks.isNotEmpty() && updated.subtasks.all { it.done }) {
+                _uiState.update {
+                    it.copy(
+                        snackbarPrompt = SnackbarPrompt(
+                            message = "Alle Schritte erledigt!",
+                            actionLabel = "Abschließen",
+                            actionItemId = updated.id,
+                            completeItem = true,
+                        )
+                    )
+                }
             }
             reloadFromLocalDb()
             syncNow(silent = true)

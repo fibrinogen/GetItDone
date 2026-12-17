@@ -22,6 +22,7 @@ import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,11 +46,15 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -102,6 +107,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.UUID
 
@@ -146,6 +152,7 @@ fun ItemEditorDialog(
     var kind by remember(existing, defaultKind) { mutableStateOf(existing?.kind ?: defaultKind) }
     var clipboardFeedback by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showAdvancedOptions by remember(existing) { mutableStateOf(false) }
     var title by remember(existing, sharePayload) {
         mutableStateOf(existing?.title ?: sharePayload?.title.orEmpty())
     }
@@ -231,6 +238,8 @@ fun ItemEditorDialog(
         if (iso != null) ensureNotificationPermission()
     }
 
+    val canSave = !loading && (title.isNotBlank() || existingAttachments.isNotEmpty() || pendingImageUris.isNotEmpty())
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -251,17 +260,21 @@ fun ItemEditorDialog(
                             }
                         }
                         TextButton(
-                            enabled = !loading && title.isNotBlank(),
+                            enabled = canSave,
                             onClick = {
+                                val resolvedTitle = title.trim().ifEmpty {
+                                    val fmt = DateTimeFormatter.ofPattern("dd.MM. HH:mm")
+                                    "Foto ${fmt.format(ZonedDateTime.now())}"
+                                }
                                 onSave(
                                     kind,
-                                    title,
+                                    resolvedTitle,
                                     body,
                                     if (kind == ItemKind.TODO) status else TodoStatus.OPEN,
                                     priority,
                                     isShared,
-                                    isFocus,
-                                    isParked,
+                                    if (isParked) false else isFocus,
+                                    if (kind == ItemKind.TODO) isParked else false,
                                     effort,
                                     if (kind == ItemKind.TODO) dueAt else null,
                                     assigneeId,
@@ -299,7 +312,7 @@ fun ItemEditorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Titel") },
+                    label = { Text("Titel (bei Foto optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -344,12 +357,25 @@ fun ItemEditorDialog(
                     Text("Status", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TodoStatus.entries.forEach { st ->
+                            val selected = !isParked && status == st
                             FilterChip(
-                                selected = status == st,
-                                onClick = { status = st },
+                                selected = selected,
+                                onClick = {
+                                    isParked = false
+                                    status = st
+                                },
                                 label = { Text(st.label) },
                             )
                         }
+                        FilterChip(
+                            selected = isParked,
+                            onClick = {
+                                isParked = true
+                                isFocus = false
+                                status = TodoStatus.OPEN
+                            },
+                            label = { Text("Parkplatz") },
+                        )
                     }
 
                     Row(
@@ -357,7 +383,7 @@ fun ItemEditorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Für Heute markieren (Fokus)")
+                        Text("Für Heute einplanen (Fokus)")
                         Switch(
                             checked = isFocus,
                             onCheckedChange = {
@@ -365,91 +391,6 @@ fun ItemEditorDialog(
                                 if (it) isParked = false
                             },
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Auf Parkplatz (Irgendwann)")
-                        Switch(
-                            checked = isParked,
-                            onCheckedChange = {
-                                isParked = it
-                                if (it) isFocus = false
-                            },
-                        )
-                    }
-
-                    Text("Aufwand", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = effort == null,
-                            onClick = { effort = null },
-                            label = { Text("Standard") },
-                        )
-                        EffortLevel.entries.forEach { eff ->
-                            FilterChip(
-                                selected = effort == eff,
-                                onClick = { effort = eff },
-                                label = { Text(eff.label) },
-                            )
-                        }
-                    }
-
-                    Text("Erinnerung / Fälligkeit", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        text = if (dueAt.isNullOrBlank()) "Keine Erinnerung"
-                        else "Geplant: ${ReminderScheduler.formatDueDisplay(dueAt)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        OutlinedButton(onClick = {
-                            setDueAtWithPermission(Instant.now().plusSeconds(3600).toString())
-                        }) {
-                            Text("+1 Std")
-                        }
-                        OutlinedButton(onClick = {
-                            val today18 = ZonedDateTime.of(
-                                LocalDate.now(),
-                                LocalTime.of(18, 0),
-                                ZoneId.systemDefault(),
-                            ).let { dt ->
-                                if (dt.toInstant().isBefore(Instant.now())) dt.plusDays(1) else dt
-                            }
-                            setDueAtWithPermission(today18.toInstant().toString())
-                        }) {
-                            Text("18:00")
-                        }
-                        OutlinedButton(onClick = {
-                            val tomorrow9 = ZonedDateTime.of(
-                                LocalDate.now().plusDays(1),
-                                LocalTime.of(9, 0),
-                                ZoneId.systemDefault(),
-                            )
-                            setDueAtWithPermission(tomorrow9.toInstant().toString())
-                        }) {
-                            Text("Morgen 09:00")
-                        }
-                        OutlinedButton(onClick = {
-                            pickDateTime(context, dueAt) { pickedIso ->
-                                setDueAtWithPermission(pickedIso)
-                            }
-                        }) {
-                            Icon(Icons.Default.Notifications, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Datum/Zeit")
-                        }
-                        if (!dueAt.isNullOrBlank()) {
-                            TextButton(onClick = { dueAt = null }) {
-                                Text("Löschen")
-                            }
-                        }
                     }
 
                     Row(
@@ -488,114 +429,6 @@ fun ItemEditorDialog(
                             )
                             IconButton(onClick = { subtasksList.removeAt(idx) }) {
                                 Icon(Icons.Default.Close, contentDescription = "Schritt entfernen")
-                            }
-                        }
-                    }
-                }
-
-                Text("Priorität", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Priority.entries.forEach { p ->
-                        FilterChip(
-                            selected = priority == p,
-                            onClick = { priority = p },
-                            label = { Text(p.label) },
-                        )
-                    }
-                }
-
-                Text("Kategorien", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    categories.forEach { cat ->
-                        val active = cat.id in selectedCategories
-                        val catColor = parseHexColor(cat.color)
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                if (active) selectedCategories.remove(cat.id)
-                                else selectedCategories.add(cat.id)
-                            },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(catColor),
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = catColor.copy(alpha = 0.22f),
-                                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = active,
-                                borderColor = catColor.copy(alpha = 0.6f),
-                                selectedBorderColor = catColor,
-                            ),
-                            label = { Text(cat.name) },
-                        )
-                    }
-                }
-
-                Text("Aufgabe vergeben an", style = MaterialTheme.typography.labelLarge)
-                Box {
-                    val selectedUser = users.firstOrNull { it.id == assigneeId }
-                    OutlinedButton(onClick = { showAssigneeMenu = true }) {
-                        Text(selectedUser?.displayName ?: "Niemand")
-                    }
-                    DropdownMenu(
-                        expanded = showAssigneeMenu,
-                        onDismissRequest = { showAssigneeMenu = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Niemand") },
-                            onClick = {
-                                assigneeId = null
-                                showAssigneeMenu = false
-                            },
-                        )
-                        users.forEach { u ->
-                            DropdownMenuItem(
-                                text = { Text("${u.displayName} (@${u.username})") },
-                                onClick = {
-                                    assigneeId = u.id
-                                    showAssigneeMenu = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                val canManageSharing = existing == null || existing.canManageSharing
-                if (canManageSharing) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Für alle freigeben (gemeinsam)")
-                        Switch(checked = isShared, onCheckedChange = { isShared = it })
-                    }
-
-                    val ownerId = existing?.owner?.id ?: currentUserId
-                    val shareCandidates = users.filter { it.id != ownerId }
-                    if (shareCandidates.isNotEmpty()) {
-                        Text("Gezielt teilen mit", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            shareCandidates.forEach { u ->
-                                val selected = u.id in selectedShareUsers
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        if (selected) selectedShareUsers.remove(u.id)
-                                        else selectedShareUsers.add(u.id)
-                                    },
-                                    label = { Text(u.displayName) },
-                                )
                             }
                         }
                     }
@@ -687,6 +520,227 @@ fun ItemEditorDialog(
                                     onDeleteAttachment(att.id)
                                 }) {
                                     Text("Entfernen")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val summaryText = buildList {
+                    add(priority.label)
+                    if (selectedCategories.isNotEmpty()) add("${selectedCategories.size} Kat.")
+                    if (kind == ItemKind.TODO && !dueAt.isNullOrBlank()) add("Fällig")
+                    if (assigneeId != null) add("Vergeben")
+                }.joinToString(" • ")
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAdvancedOptions = !showAdvancedOptions },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Weitere Optionen", style = MaterialTheme.typography.titleSmall)
+                                if (!showAdvancedOptions) {
+                                    Text(
+                                        summaryText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (showAdvancedOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                            )
+                        }
+
+                        if (showAdvancedOptions) {
+                            if (kind == ItemKind.TODO) {
+                                Text("Aufwand", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = effort == null,
+                                        onClick = { effort = null },
+                                        label = { Text("Standard") },
+                                    )
+                                    EffortLevel.entries.forEach { eff ->
+                                        FilterChip(
+                                            selected = effort == eff,
+                                            onClick = { effort = eff },
+                                            label = { Text(eff.label) },
+                                        )
+                                    }
+                                }
+
+                                Text("Erinnerung / Fälligkeit", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = if (dueAt.isNullOrBlank()) "Keine Erinnerung"
+                                    else "Geplant: ${ReminderScheduler.formatDueDisplay(dueAt)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    OutlinedButton(onClick = {
+                                        setDueAtWithPermission(Instant.now().plusSeconds(3600).toString())
+                                    }) {
+                                        Text("+1 Std")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        val today18 = ZonedDateTime.of(
+                                            LocalDate.now(),
+                                            LocalTime.of(18, 0),
+                                            ZoneId.systemDefault(),
+                                        ).let { dt ->
+                                            if (dt.toInstant().isBefore(Instant.now())) dt.plusDays(1) else dt
+                                        }
+                                        setDueAtWithPermission(today18.toInstant().toString())
+                                    }) {
+                                        Text("18:00")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        val tomorrow9 = ZonedDateTime.of(
+                                            LocalDate.now().plusDays(1),
+                                            LocalTime.of(9, 0),
+                                            ZoneId.systemDefault(),
+                                        )
+                                        setDueAtWithPermission(tomorrow9.toInstant().toString())
+                                    }) {
+                                        Text("Morgen 09:00")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        pickDateTime(context, dueAt) { pickedIso ->
+                                            setDueAtWithPermission(pickedIso)
+                                        }
+                                    }) {
+                                        Icon(Icons.Default.Notifications, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Datum/Zeit")
+                                    }
+                                    if (!dueAt.isNullOrBlank()) {
+                                        TextButton(onClick = { dueAt = null }) {
+                                            Text("Löschen")
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text("Priorität", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Priority.entries.forEach { p ->
+                                    FilterChip(
+                                        selected = priority == p,
+                                        onClick = { priority = p },
+                                        label = { Text(p.label) },
+                                    )
+                                }
+                            }
+
+                            Text("Kategorien", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                categories.forEach { cat ->
+                                    val active = cat.id in selectedCategories
+                                    val catColor = parseHexColor(cat.color)
+                                    FilterChip(
+                                        selected = active,
+                                        onClick = {
+                                            if (active) selectedCategories.remove(cat.id)
+                                            else selectedCategories.add(cat.id)
+                                        },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(catColor),
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = catColor.copy(alpha = 0.22f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = active,
+                                            borderColor = catColor.copy(alpha = 0.6f),
+                                            selectedBorderColor = catColor,
+                                        ),
+                                        label = { Text(cat.name) },
+                                    )
+                                }
+                            }
+
+                            Text("Aufgabe vergeben an", style = MaterialTheme.typography.labelLarge)
+                            Box {
+                                val selectedUser = users.firstOrNull { it.id == assigneeId }
+                                OutlinedButton(onClick = { showAssigneeMenu = true }) {
+                                    Text(selectedUser?.displayName ?: "Niemand")
+                                }
+                                DropdownMenu(
+                                    expanded = showAssigneeMenu,
+                                    onDismissRequest = { showAssigneeMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Niemand") },
+                                        onClick = {
+                                            assigneeId = null
+                                            showAssigneeMenu = false
+                                        },
+                                    )
+                                    users.forEach { u ->
+                                        DropdownMenuItem(
+                                            text = { Text("${u.displayName} (@${u.username})") },
+                                            onClick = {
+                                                assigneeId = u.id
+                                                showAssigneeMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            val canManageSharing = existing == null || existing.canManageSharing
+                            if (canManageSharing) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Für alle freigeben (gemeinsam)")
+                                    Switch(checked = isShared, onCheckedChange = { isShared = it })
+                                }
+
+                                val ownerId = existing?.owner?.id ?: currentUserId
+                                val shareCandidates = users.filter { it.id != ownerId }
+                                if (shareCandidates.isNotEmpty()) {
+                                    Text("Gezielt teilen mit", style = MaterialTheme.typography.labelLarge)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        shareCandidates.forEach { u ->
+                                            val selected = u.id in selectedShareUsers
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = {
+                                                    if (selected) selectedShareUsers.remove(u.id)
+                                                    else selectedShareUsers.add(u.id)
+                                                },
+                                                label = { Text(u.displayName) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

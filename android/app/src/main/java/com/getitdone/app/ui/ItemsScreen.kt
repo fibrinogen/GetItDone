@@ -27,10 +27,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -45,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +78,7 @@ import com.getitdone.app.data.ItemSort
 import com.getitdone.app.data.ParkedFilter
 import com.getitdone.app.data.Priority
 import com.getitdone.app.data.ReminderScheduler
+import com.getitdone.app.data.TodoStatus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -82,6 +88,7 @@ fun ItemsScreen(
         scope: ItemScope?,
         categoryId: Int?,
         priority: Priority?,
+        status: TodoStatus?,
         effort: EffortLevel?,
         parked: ParkedFilter?,
         sort: ItemSort?,
@@ -89,16 +96,20 @@ fun ItemsScreen(
         showDone: Boolean?,
     ) -> Unit,
     onToggleDone: (Item) -> Unit,
+    onToggleInProgress: (Item) -> Unit,
     onToggleFocus: (Item) -> Unit,
     onToggleSubtask: (Item, Int) -> Unit,
     onQuickCapture: (String) -> Unit,
+    onDeleteItem: (Item) -> Unit,
     onOpenItem: (Item) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
 ) {
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
+    var itemToDelete by remember { mutableStateOf<Item?>(null) }
     var quickText by remember { mutableStateOf("") }
     var showCategoryMenu by remember { mutableStateOf(false) }
     var showPriorityMenu by remember { mutableStateOf(false) }
+    var showStatusMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showParkedMenu by remember { mutableStateOf(false) }
 
@@ -176,6 +187,7 @@ fun ItemsScreen(
                         null,
                         state.filterCategoryId,
                         state.filterPriority,
+                        state.filterStatus,
                         state.filterEffort,
                         null,
                         null,
@@ -192,6 +204,7 @@ fun ItemsScreen(
                                 null,
                                 state.filterCategoryId,
                                 state.filterPriority,
+                                state.filterStatus,
                                 state.filterEffort,
                                 null,
                                 null,
@@ -224,6 +237,7 @@ fun ItemsScreen(
                                     null,
                                     state.filterCategoryId,
                                     state.filterPriority,
+                                    state.filterStatus,
                                     if (active) null else eff,
                                     null,
                                     null,
@@ -237,6 +251,53 @@ fun ItemsScreen(
                 }
 
                 if (state.activeTab == AppTab.TODOS) {
+                    Box {
+                        OutlinedButton(onClick = { showStatusMenu = true }) {
+                            Text(state.filterStatus?.label ?: "Status")
+                        }
+                        DropdownMenu(
+                            expanded = showStatusMenu,
+                            onDismissRequest = { showStatusMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Alle Status") },
+                                onClick = {
+                                    showStatusMenu = false
+                                    onUpdateFilters(
+                                        null,
+                                        state.filterCategoryId,
+                                        state.filterPriority,
+                                        null,
+                                        state.filterEffort,
+                                        null,
+                                        null,
+                                        null,
+                                        null,
+                                    )
+                                },
+                            )
+                            TodoStatus.entries.forEach { st ->
+                                DropdownMenuItem(
+                                    text = { Text(st.label) },
+                                    onClick = {
+                                        showStatusMenu = false
+                                        onUpdateFilters(
+                                            null,
+                                            state.filterCategoryId,
+                                            state.filterPriority,
+                                            st,
+                                            state.filterEffort,
+                                            null,
+                                            null,
+                                            null,
+                                            null,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+
                     Box {
                         OutlinedButton(onClick = { showParkedMenu = true }) {
                             Text(state.filterParked.label)
@@ -254,6 +315,7 @@ fun ItemsScreen(
                                             null,
                                             state.filterCategoryId,
                                             state.filterPriority,
+                                            state.filterStatus,
                                             state.filterEffort,
                                             pf,
                                             null,
@@ -275,6 +337,7 @@ fun ItemsScreen(
                                 scope,
                                 state.filterCategoryId,
                                 state.filterPriority,
+                                state.filterStatus,
                                 state.filterEffort,
                                 null,
                                 null,
@@ -303,6 +366,7 @@ fun ItemsScreen(
                                     null,
                                     null,
                                     state.filterPriority,
+                                    state.filterStatus,
                                     state.filterEffort,
                                     null,
                                     null,
@@ -320,6 +384,7 @@ fun ItemsScreen(
                                         null,
                                         cat.id,
                                         state.filterPriority,
+                                        state.filterStatus,
                                         state.filterEffort,
                                         null,
                                         null,
@@ -348,6 +413,7 @@ fun ItemsScreen(
                                     null,
                                     state.filterCategoryId,
                                     null,
+                                    state.filterStatus,
                                     state.filterEffort,
                                     null,
                                     null,
@@ -365,6 +431,7 @@ fun ItemsScreen(
                                         null,
                                         state.filterCategoryId,
                                         prio,
+                                        state.filterStatus,
                                         state.filterEffort,
                                         null,
                                         null,
@@ -394,6 +461,7 @@ fun ItemsScreen(
                                         null,
                                         state.filterCategoryId,
                                         state.filterPriority,
+                                        state.filterStatus,
                                         state.filterEffort,
                                         null,
                                         sort,
@@ -414,6 +482,7 @@ fun ItemsScreen(
                                 null,
                                 state.filterCategoryId,
                                 state.filterPriority,
+                                state.filterStatus,
                                 state.filterEffort,
                                 null,
                                 null,
@@ -454,8 +523,10 @@ fun ItemsScreen(
                     ItemCard(
                         item = item,
                         onToggleDone = { onToggleDone(item) },
+                        onToggleInProgress = { onToggleInProgress(item) },
                         onToggleFocus = { onToggleFocus(item) },
                         onToggleSubtask = { idx -> onToggleSubtask(item, idx) },
+                        onDelete = { itemToDelete = item },
                         onClick = { onOpenItem(item) },
                         onImageClick = { previewAttachment = it },
                         loadBitmap = loadBitmap,
@@ -464,6 +535,27 @@ fun ItemsScreen(
                 item { Spacer(modifier = Modifier.height(80.dp)) }
             }
         }
+    }
+
+    itemToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { itemToDelete = null },
+            title = { Text("Eintrag löschen") },
+            text = { Text("„${target.title}“ wirklich löschen?") },
+            confirmButton = {
+                Button(onClick = {
+                    onDeleteItem(target)
+                    itemToDelete = null
+                }) {
+                    Text("Löschen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { itemToDelete = null }) {
+                    Text("Abbrechen")
+                }
+            },
+        )
     }
 
     previewAttachment?.let { att ->
@@ -480,8 +572,10 @@ fun ItemsScreen(
 private fun ItemCard(
     item: Item,
     onToggleDone: () -> Unit,
+    onToggleInProgress: () -> Unit,
     onToggleFocus: () -> Unit,
     onToggleSubtask: (Int) -> Unit,
+    onDelete: () -> Unit,
     onClick: () -> Unit,
     onImageClick: (Attachment) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
@@ -526,11 +620,31 @@ private fun ItemCard(
                         modifier = Modifier.weight(1f),
                     )
                     if (item.kind == ItemKind.TODO) {
+                        IconButton(onClick = onToggleInProgress) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "In Arbeit umschalten",
+                                tint = if (item.status == TodoStatus.IN_PROGRESS) {
+                                    Color(0xFF0E7490)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
                         IconButton(onClick = onToggleFocus) {
                             Icon(
                                 imageVector = if (item.isFocus) Icons.Default.Star else Icons.Default.StarBorder,
                                 contentDescription = "Für Heute markieren",
                                 tint = if (item.isFocus) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (item.canManageSharing) {
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Eintrag löschen",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -603,6 +717,9 @@ private fun ItemCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     BadgePill(text = item.priority.label, background = priorityColor(item.priority))
+                    if (item.kind == ItemKind.TODO && item.status == TodoStatus.IN_PROGRESS) {
+                        BadgePill(text = TodoStatus.IN_PROGRESS.label, background = Color(0xFF0E7490))
+                    }
                     if (item.isFocus) {
                         BadgePill(text = "Heute", background = Color(0xFFD97706))
                     }

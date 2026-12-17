@@ -18,6 +18,12 @@ class Priority(str, Enum):
     LOW = "low"
 
 
+class TodoStatus(str, Enum):
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    DONE = "done"
+
+
 class EffortLevel(str, Enum):
     QUICK = "quick"
     DEEP = "deep"
@@ -154,6 +160,7 @@ class ItemCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     body: str = Field(default="", max_length=20000)
     done: bool = False
+    status: TodoStatus | None = None
     priority: Priority = Priority.MEDIUM
     is_shared: bool = False
     is_focus: bool = False
@@ -193,6 +200,7 @@ class ItemUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     body: str | None = Field(default=None, max_length=20000)
     done: bool | None = None
+    status: TodoStatus | None = None
     priority: Priority | None = None
     is_shared: bool | None = None
     is_focus: bool | None = None
@@ -219,6 +227,7 @@ class ItemOut(BaseModel):
     title: str
     body: str
     done: bool
+    status: TodoStatus = TodoStatus.OPEN
     priority: Priority
     is_shared: bool
     is_focus: bool

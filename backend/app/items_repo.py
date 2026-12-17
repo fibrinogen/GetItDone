@@ -14,6 +14,7 @@ from app.models import (
     ItemOut,
     Priority,
     SubtaskOut,
+    TodoStatus,
     UserSummary,
 )
 from app.urls import extract_urls
@@ -227,6 +228,7 @@ def hydrate_items(
                 title=title,
                 body=body,
                 done=bool(row["done"]),
+                status=TodoStatus(str(row["status"])),
                 priority=Priority(str(row["priority"])),
                 is_shared=bool(row["is_shared"]),
                 is_focus=bool(row["is_focus"]),

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS items (
     title TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',
     done INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'in_progress', 'done')),
     priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('urgent', 'high', 'medium', 'low')),
     is_shared INTEGER NOT NULL DEFAULT 0,
     is_focus INTEGER NOT NULL DEFAULT 0,
@@ -127,6 +128,13 @@ def init_db(db_path: Path) -> None:
             )
         if "due_at" not in cols:
             conn.execute("ALTER TABLE items ADD COLUMN due_at TEXT")
+        if "status" not in cols:
+            conn.execute(
+                "ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'open'"
+            )
+            conn.execute(
+                "UPDATE items SET status = CASE WHEN done = 1 THEN 'done' ELSE 'open' END"
+            )
         cat_count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
         user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if user_count == 0 and cat_count == 0:

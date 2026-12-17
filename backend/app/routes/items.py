@@ -24,6 +24,7 @@ from app.models import (
     ItemUpdateRequest,
     Priority,
     SubtaskInput,
+    TodoStatus,
 )
 
 router = APIRouter(prefix="/api/items", tags=["items"])
@@ -45,6 +46,7 @@ def list_items(
     kind: ItemKind | None = None,
     scope: Literal["all", "mine", "assigned", "shared"] = "all",
     done: bool | None = None,
+    status_filter: TodoStatus | None = Query(default=None, alias="status"),
     focus: bool | None = None,
     parked: bool | None = None,
     effort: EffortLevel | None = None,
@@ -86,6 +88,10 @@ def list_items(
     if done is not None:
         conditions.append("i.done = ?")
         params.append(int(done))
+
+    if status_filter is not None:
+        conditions.append("i.status = ?")
+        params.append(status_filter.value)
 
     if focus is not None:
         conditions.append("i.is_focus = ?")
@@ -165,7 +171,16 @@ def create_item(
 
     now = utc_now_iso()
     is_todo = payload.kind == ItemKind.TODO
-    done_flag = int(payload.done) if is_todo else 0
+    if not is_todo:
+        status_val = TodoStatus.OPEN.value
+        done_flag = 0
+    elif payload.status is not None:
+        status_val = payload.status.value
+        done_flag = int(payload.status == TodoStatus.DONE)
+    else:
+        done_flag = int(payload.done)
+        status_val = TodoStatus.DONE.value if payload.done else TodoStatus.OPEN.value
+
     is_parked = bool(payload.is_parked) if is_todo else False
     is_focus = (bool(payload.is_focus) and not is_parked) if is_todo else False
     effort_val = payload.effort.value if payload.effort is not None else None
@@ -175,16 +190,17 @@ def create_item(
         cur = conn.execute(
             """
             INSERT INTO items (
-                kind, title, body, done, priority, is_shared, is_focus, is_parked, effort,
+                kind, title, body, done, status, priority, is_shared, is_focus, is_parked, effort,
                 due_at, owner_id, assignee_id, client_uuid, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.kind.value,
                 payload.title,
                 payload.body,
                 done_flag,
+                status_val,
                 payload.priority.value,
                 int(payload.is_shared),
                 int(is_focus),
@@ -264,13 +280,18 @@ def update_item(
             detail="Titel darf nicht leer sein.",
         )
     new_body = payload.body if payload.body is not None else str(existing["body"])
-    new_done = (
-        int(payload.done)
-        if payload.done is not None
-        else (int(existing["done"]) if new_kind == ItemKind.TODO.value else 0)
-    )
     if new_kind == ItemKind.NOTE.value:
         new_done = 0
+        new_status = TodoStatus.OPEN.value
+    elif payload.status is not None:
+        new_status = payload.status.value
+        new_done = int(payload.status == TodoStatus.DONE)
+    elif payload.done is not None:
+        new_done = int(payload.done)
+        new_status = TodoStatus.DONE.value if payload.done else TodoStatus.OPEN.value
+    else:
+        new_done = int(existing["done"])
+        new_status = str(existing["status"])
 
     new_priority = (
         payload.priority.value if payload.priority is not None else str(existing["priority"])
@@ -318,7 +339,7 @@ def update_item(
     conn.execute(
         """
         UPDATE items
-        SET kind = ?, title = ?, body = ?, done = ?, priority = ?,
+        SET kind = ?, title = ?, body = ?, done = ?, status = ?, priority = ?,
             is_shared = ?, is_focus = ?, is_parked = ?, effort = ?, due_at = ?,
             assignee_id = ?, updated_at = ?
         WHERE id = ?
@@ -328,6 +349,7 @@ def update_item(
             new_title,
             new_body,
             new_done,
+            new_status,
             new_priority,
             new_is_shared,
             int(new_is_focus),

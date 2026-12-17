@@ -28,6 +28,7 @@ import com.getitdone.app.data.ShareImportPayload
 import com.getitdone.app.data.Subtask
 import com.getitdone.app.data.SyncEngine
 import com.getitdone.app.data.SyncResult
+import com.getitdone.app.data.TodoStatus
 import com.getitdone.app.data.UserAccount
 import com.getitdone.app.data.UserSummary
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,7 @@ data class AppUiState(
     val filterScope: ItemScope = ItemScope.ALL,
     val filterCategoryId: Int? = null,
     val filterPriority: Priority? = null,
+    val filterStatus: TodoStatus? = null,
     val filterEffort: EffortLevel? = null,
     val filterParked: ParkedFilter = ParkedFilter.ACTIVE,
     val filterSort: ItemSort = ItemSort.PRIORITY,
@@ -428,6 +430,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         scope: ItemScope? = null,
         categoryId: Int? = _uiState.value.filterCategoryId,
         priority: Priority? = _uiState.value.filterPriority,
+        status: TodoStatus? = _uiState.value.filterStatus,
         effort: EffortLevel? = _uiState.value.filterEffort,
         parked: ParkedFilter? = null,
         sort: ItemSort? = null,
@@ -439,6 +442,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 filterScope = scope ?: state.filterScope,
                 filterCategoryId = categoryId,
                 filterPriority = priority,
+                filterStatus = status,
                 filterEffort = effort,
                 filterParked = parked ?: state.filterParked,
                 filterSort = sort ?: state.filterSort,
@@ -511,6 +515,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             onlyFocus = isToday,
             parkedFilter = if (isToday) ParkedFilter.ACTIVE else state.filterParked,
             effortFilter = state.filterEffort,
+            statusFilter = if (isToday || state.activeTab == AppTab.NOTES) null else state.filterStatus,
         )
         val categories = localDb.getCachedCategories()
         val users = localDb.getCachedUsers()
@@ -541,6 +546,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 localDb.enqueueToggleDone(item)
+            }
+            reloadFromLocalDb()
+            syncNow(silent = true)
+        }
+    }
+
+    fun toggleInProgress(item: Item) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                localDb.enqueueToggleInProgress(item)
             }
             reloadFromLocalDb()
             syncNow(silent = true)
@@ -611,7 +626,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         kind: ItemKind,
         title: String,
         body: String,
-        done: Boolean,
+        status: TodoStatus,
         priority: Priority,
         isShared: Boolean,
         isFocus: Boolean,
@@ -627,6 +642,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val state = _uiState.value
         val currentUser = state.currentUser ?: return
+        val done = status == TodoStatus.DONE
         viewModelScope.launch {
             _uiState.update { it.copy(loading = true) }
             try {
@@ -646,6 +662,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             title = title,
                             body = body,
                             done = done,
+                            status = status,
                             priority = priority,
                             isShared = isShared,
                             isFocus = isFocus,
@@ -664,6 +681,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             title = title,
                             body = body,
                             done = done,
+                            status = status,
                             priority = priority,
                             isShared = isShared,
                             isFocus = isFocus,
@@ -718,6 +736,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val raw = resolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Konnte Bild nicht lesen.")
+
+        // Downscale/compress large camera photos so they stay well below the upload limit
+        if (mime == "image/jpeg" || mime == "image/jpg" || raw.size > 1_500_000) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            if (maxDim > 2048 || raw.size > 2_000_000) {
+                var sampleSize = 1
+                while (maxDim / sampleSize > 2048) sampleSize *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)
+                if (decoded != null) {
+                    val scale = if (maxOf(decoded.width, decoded.height) > 2048) {
+                        2048f / maxOf(decoded.width, decoded.height).toFloat()
+                    } else {
+                        1f
+                    }
+                    val finalBmp = if (scale < 1f) {
+                        Bitmap.createScaledBitmap(
+                            decoded,
+                            (decoded.width * scale).toInt().coerceAtLeast(1),
+                            (decoded.height * scale).toInt().coerceAtLeast(1),
+                            true,
+                        ).also { if (it !== decoded) decoded.recycle() }
+                    } else {
+                        decoded
+                    }
+                    val out = java.io.ByteArrayOutputStream()
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                    finalBmp.recycle()
+                    val jpgName = if (name.endsWith(".jpg", true) || name.endsWith(".jpeg", true)) {
+                        name
+                    } else {
+                        "${name.substringBeforeLast('.')}.jpg"
+                    }
+                    return Triple(jpgName, "image/jpeg", out.toByteArray())
+                }
+            }
+        }
         return Triple(name, mime, raw)
     }
 

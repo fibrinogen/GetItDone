@@ -57,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -143,13 +144,13 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
 
     val shortcutCameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
+        val uri = pendingCameraUriStr?.let(Uri::parse)
+        pendingCameraUriStr = null
         viewModel.clearCameraCapture()
         if (success && uri != null) {
             viewModel.setPendingShare(ShareImportPayload(imageUris = listOf(uri)))
@@ -159,7 +160,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
     LaunchedEffect(state.loggedIn, state.isLocked, state.pendingCameraCapture) {
         if (state.loggedIn && !state.isLocked && state.pendingCameraCapture) {
             val uri = createTempCameraUri(context)
-            pendingCameraUri = uri
+            pendingCameraUriStr = uri.toString()
             shortcutCameraLauncher.launch(uri)
         }
     }
@@ -344,9 +345,11 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                     state = state,
                     onUpdateFilters = viewModel::updateFilters,
                     onToggleDone = viewModel::toggleTodoDone,
+                    onToggleInProgress = viewModel::toggleInProgress,
                     onToggleFocus = viewModel::toggleFocus,
                     onToggleSubtask = viewModel::toggleSubtask,
                     onQuickCapture = { text -> viewModel.quickCapture(text) },
+                    onDeleteItem = { item -> viewModel.deleteItem(item) {} },
                     onOpenItem = {
                         editingItem = it
                         showCreateDialog = true
@@ -393,13 +396,13 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
             currentUserId = state.currentUser?.id ?: -1,
             loading = state.loading,
             loadBitmap = viewModel::loadAttachmentBitmap,
-            onSave = { kind, title, body, done, priority, isShared, isFocus, isParked, effort, dueAt, assigneeId, sharedUserIds, categoryIds, subtasks, newImageUris ->
+            onSave = { kind, title, body, status, priority, isShared, isFocus, isParked, effort, dueAt, assigneeId, sharedUserIds, categoryIds, subtasks, newImageUris ->
                 viewModel.saveItem(
                     existing = if (openShareEditor) null else editingItem,
                     kind = kind,
                     title = title,
                     body = body,
-                    done = done,
+                    status = status,
                     priority = priority,
                     isShared = isShared,
                     isFocus = isFocus,

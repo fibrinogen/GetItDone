@@ -416,3 +416,29 @@ def test_due_at_validation_and_sorting(client: TestClient) -> None:
         json={"clear_due_at": True},
     ).json()
     assert cleared["due_at"] is None
+
+
+def test_todo_in_progress_status(client: TestClient) -> None:
+    admin_token, _ = _login(client, "admin", "admin-password-123")
+
+    created = client.post(
+        "/api/items",
+        headers=_auth_header(admin_token),
+        json={"kind": "todo", "title": "Steuer prüfen", "status": "in_progress"},
+    ).json()
+    assert created["status"] == "in_progress"
+    assert created["done"] is False
+
+    in_prog = client.get(
+        "/api/items?kind=todo&status=in_progress",
+        headers=_auth_header(admin_token),
+    ).json()
+    assert [i["id"] for i in in_prog] == [created["id"]]
+
+    finished = client.patch(
+        f"/api/items/{created['id']}",
+        headers=_auth_header(admin_token),
+        json={"status": "done"},
+    ).json()
+    assert finished["status"] == "done"
+    assert finished["done"] is True

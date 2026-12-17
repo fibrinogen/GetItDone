@@ -180,6 +180,9 @@
     const prio = el("filter-priority").value;
     if (prio) params.set("priority", prio);
 
+    const statusVal = el("filter-status").value;
+    if (isTodos && statusVal && !isToday) params.set("status", statusVal);
+
     const effort = el("filter-effort").value;
     if (effort) params.set("effort", effort);
 
@@ -219,6 +222,7 @@
       const isToday = tab === "today";
       const isTodoKind = tab === "todos" || isToday;
       el("show-done-wrap").classList.toggle("hidden", tab !== "todos");
+      el("filter-status").classList.toggle("hidden", tab !== "todos");
       el("filter-parked").classList.toggle("hidden", tab !== "todos");
       el("filter-effort").classList.toggle("hidden", !isTodoKind);
       el("filter-sort").value = isTodoKind ? "priority" : "updated";
@@ -289,6 +293,25 @@
       header.appendChild(titleWrap);
 
       if (item.kind === "todo") {
+        const inProgBtn = document.createElement("button");
+        inProgBtn.type = "button";
+        inProgBtn.className = "btn btn-sm";
+        const isInProgress = item.status === "in_progress";
+        inProgBtn.textContent = isInProgress ? "In Arbeit ●" : "In Arbeit";
+        inProgBtn.title = "Status 'In Arbeit' umschalten";
+        inProgBtn.addEventListener("click", async () => {
+          try {
+            await api(`/api/items/${item.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: isInProgress ? "open" : "in_progress" }),
+            });
+            await loadItems();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        header.appendChild(inProgBtn);
+
         const focusBtn = document.createElement("button");
         focusBtn.type = "button";
         focusBtn.className = "btn btn-sm";
@@ -314,6 +337,24 @@
       editBtn.textContent = "Bearbeiten";
       editBtn.addEventListener("click", () => openItemModal(item));
       header.appendChild(editBtn);
+
+      if (item.can_manage_sharing) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger-outline";
+        delBtn.textContent = "Löschen";
+        delBtn.addEventListener("click", async () => {
+          if (!confirm(`„${item.title}“ wirklich löschen?`)) return;
+          try {
+            await api(`/api/items/${item.id}`, { method: "DELETE" });
+            await loadItems();
+            showToast("Eintrag gelöscht.");
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        header.appendChild(delBtn);
+      }
       card.appendChild(header);
 
       if (item.body) {
@@ -387,6 +428,13 @@
       prioBadge.className = `badge badge-${item.priority}`;
       prioBadge.textContent = PRIORITY_LABELS[item.priority] || item.priority;
       badges.appendChild(prioBadge);
+
+      if (item.kind === "todo" && item.status === "in_progress") {
+        const sp = document.createElement("span");
+        sp.className = "badge badge-in-progress";
+        sp.textContent = "In Arbeit";
+        badges.appendChild(sp);
+      }
 
       if (item.is_focus) {
         const fb = document.createElement("span");
@@ -524,7 +572,7 @@
     el("item-priority").value = item ? item.priority : "medium";
     el("item-title").value = item ? item.title : "";
     el("item-body").value = item ? item.body : "";
-    el("item-done").checked = item ? item.done : false;
+    el("item-status").value = item ? (item.status || (item.done ? "done" : "open")) : "open";
     el("item-is-shared").checked = item ? item.is_shared : false;
     el("item-effort").value = item?.effort || "";
     el("item-is-focus").checked = item ? item.is_focus : (isNew && state.activeTab === "today");
@@ -553,8 +601,14 @@
       cb.type = "checkbox";
       cb.value = String(cat.id);
       cb.checked = selectedCats.has(cat.id);
+      const applyChipColor = () => {
+        lbl.style.borderColor = cat.color;
+        lbl.style.backgroundColor = cb.checked ? `${cat.color}22` : "#f8fafc";
+      };
+      applyChipColor();
+      cb.addEventListener("change", applyChipColor);
       const dot = document.createElement("span");
-      dot.style.cssText = `width:10px;height:10px;border-radius:50%;background:${cat.color};display:inline-block;`;
+      dot.style.cssText = `width:12px;height:12px;border-radius:50%;background:${cat.color};display:inline-block;flex-shrink:0;`;
       lbl.append(cb, dot, document.createTextNode(cat.name));
       catPicker.appendChild(lbl);
     }
@@ -873,7 +927,7 @@
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  ["filter-scope", "filter-category", "filter-priority", "filter-effort", "filter-parked", "filter-sort", "filter-show-done"].forEach(
+  ["filter-scope", "filter-category", "filter-priority", "filter-status", "filter-effort", "filter-parked", "filter-sort", "filter-show-done"].forEach(
     (id) => el(id).addEventListener("change", () => loadItems().catch((e) => showToast(e.message)))
   );
 
@@ -1139,12 +1193,14 @@
       }))
       .filter((s) => s.title.length > 0);
 
+    const itemStatus = el("item-status").value;
     const payload = {
       kind: el("item-kind").value,
       title: el("item-title").value.trim(),
       body: el("item-body").value,
       priority: el("item-priority").value,
-      done: el("item-done").checked,
+      status: itemStatus,
+      done: itemStatus === "done",
       is_focus: el("item-is-focus").checked,
       is_parked: el("item-is-parked").checked,
       effort: effortVal,

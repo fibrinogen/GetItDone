@@ -418,6 +418,16 @@ textarea {
   color: #991b1b;
 }
 
+.badge-in-progress {
+  background: #cffafe;
+  color: #0e7490;
+}
+
+.btn-danger-outline {
+  color: var(--danger);
+  border-color: #fecaca;
+}
+
 .thumbs-row {
   display: flex;
   flex-wrap: wrap;

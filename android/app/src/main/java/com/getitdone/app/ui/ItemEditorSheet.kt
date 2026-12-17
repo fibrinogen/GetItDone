@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,12 +47,15 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +94,7 @@ import com.getitdone.app.data.Priority
 import com.getitdone.app.data.ReminderScheduler
 import com.getitdone.app.data.ShareImportPayload
 import com.getitdone.app.data.Subtask
+import com.getitdone.app.data.TodoStatus
 import com.getitdone.app.data.UserSummary
 import java.io.File
 import java.time.Instant
@@ -119,7 +125,7 @@ fun ItemEditorDialog(
         kind: ItemKind,
         title: String,
         body: String,
-        done: Boolean,
+        status: TodoStatus,
         priority: Priority,
         isShared: Boolean,
         isFocus: Boolean,
@@ -139,13 +145,16 @@ fun ItemEditorDialog(
     val context = LocalContext.current
     var kind by remember(existing, defaultKind) { mutableStateOf(existing?.kind ?: defaultKind) }
     var clipboardFeedback by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var title by remember(existing, sharePayload) {
         mutableStateOf(existing?.title ?: sharePayload?.title.orEmpty())
     }
     var body by remember(existing, sharePayload) {
         mutableStateOf(existing?.body ?: sharePayload?.body.orEmpty())
     }
-    var done by remember(existing) { mutableStateOf(existing?.done ?: false) }
+    var status by remember(existing) {
+        mutableStateOf(existing?.status ?: TodoStatus.OPEN)
+    }
     var priority by remember(existing) { mutableStateOf(existing?.priority ?: Priority.MEDIUM) }
     var isShared by remember(existing) { mutableStateOf(existing?.isShared ?: false) }
     var isFocus by remember(existing, defaultFocus) {
@@ -190,15 +199,15 @@ fun ItemEditorDialog(
         pendingImageUris.addAll(uris)
     }
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
+        val uri = pendingCameraUriStr?.let(Uri::parse)
+        pendingCameraUriStr = null
         if (success && uri != null) {
             pendingImageUris.add(uri)
         }
-        pendingCameraUri = null
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -237,7 +246,7 @@ fun ItemEditorDialog(
                     },
                     actions = {
                         if (existing != null && existing.canManageSharing) {
-                            IconButton(onClick = { onDelete(existing) }) {
+                            IconButton(onClick = { showDeleteConfirm = true }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Löschen")
                             }
                         }
@@ -248,7 +257,7 @@ fun ItemEditorDialog(
                                     kind,
                                     title,
                                     body,
-                                    done,
+                                    if (kind == ItemKind.TODO) status else TodoStatus.OPEN,
                                     priority,
                                     isShared,
                                     isFocus,
@@ -332,9 +341,15 @@ fun ItemEditorDialog(
                 )
 
                 if (kind == ItemKind.TODO) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = done, onCheckedChange = { done = it })
-                        Text("Erledigt")
+                    Text("Status", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TodoStatus.entries.forEach { st ->
+                            FilterChip(
+                                selected = status == st,
+                                onClick = { status = st },
+                                label = { Text(st.label) },
+                            )
+                        }
                     }
 
                     Row(
@@ -496,12 +511,31 @@ fun ItemEditorDialog(
                 ) {
                     categories.forEach { cat ->
                         val active = cat.id in selectedCategories
+                        val catColor = parseHexColor(cat.color)
                         FilterChip(
                             selected = active,
                             onClick = {
                                 if (active) selectedCategories.remove(cat.id)
                                 else selectedCategories.add(cat.id)
                             },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(catColor),
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = catColor.copy(alpha = 0.22f),
+                                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = active,
+                                borderColor = catColor.copy(alpha = 0.6f),
+                                selectedBorderColor = catColor,
+                            ),
                             label = { Text(cat.name) },
                         )
                     }
@@ -579,7 +613,7 @@ fun ItemEditorDialog(
                     }
                     OutlinedButton(onClick = {
                         val uri = createTempCameraUri(context)
-                        pendingCameraUri = uri
+                        pendingCameraUriStr = uri.toString()
                         cameraLauncher.launch(uri)
                     }) {
                         Icon(Icons.Default.CameraAlt, contentDescription = null)
@@ -659,9 +693,44 @@ fun ItemEditorDialog(
                     }
                 }
 
+                if (existing != null && existing.canManageSharing) {
+                    OutlinedButton(
+                        onClick = { showDeleteConfirm = true },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Eintrag löschen")
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    if (showDeleteConfirm && existing != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Eintrag löschen") },
+            text = { Text("„${existing.title}“ wirklich löschen?") },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteConfirm = false
+                    onDelete(existing)
+                }) {
+                    Text("Löschen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Abbrechen")
+                }
+            },
+        )
     }
 }
 
@@ -673,8 +742,16 @@ private fun PendingUriThumbnail(uri: Uri) {
     LaunchedEffect(uri) {
         bitmap = withContext(Dispatchers.IO) {
             runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                var sample = 1
+                while (maxDim / sample > 256) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, opts)
                 }
             }.getOrNull()
         }

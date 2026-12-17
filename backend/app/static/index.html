@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GetItDone – Notizen &amp; Todos</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216d" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216e" />
 </head>
 <body>
   <div id="app">
@@ -83,6 +83,12 @@
                 <option value="high">Hoch</option>
                 <option value="medium">Mittel</option>
                 <option value="low">Niedrig</option>
+              </select>
+              <select id="filter-status" aria-label="Status">
+                <option value="">Alle Status</option>
+                <option value="open">Offen</option>
+                <option value="in_progress">In Arbeit</option>
+                <option value="done">Erledigt</option>
               </select>
               <select id="filter-effort" aria-label="Aufwand">
                 <option value="">Jeder Aufwand</option>
@@ -263,13 +269,14 @@
               <option value="">Niemand</option>
             </select>
           </label>
-          <div class="field" id="item-done-wrap">
+          <label class="field" id="item-done-wrap">
             <span>Status</span>
-            <label class="checkbox-inline" style="margin-top: 8px;">
-              <input type="checkbox" id="item-done" />
-              <span>Erledigt</span>
-            </label>
-          </div>
+            <select id="item-status">
+              <option value="open">Offen</option>
+              <option value="in_progress">In Arbeit</option>
+              <option value="done">Erledigt</option>
+            </select>
+          </label>
         </div>
 
         <div id="item-sharing-section" class="stack-sm">
@@ -327,6 +334,6 @@
     </dialog>
   </div>
 
-  <script src="/static/app.js?v=20261216d"></script>
+  <script src="/static/app.js?v=20261216e"></script>
 </body>
 </html>

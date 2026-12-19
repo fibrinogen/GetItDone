@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -70,11 +72,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.getitdone.app.data.Attachment
+import com.getitdone.app.data.CalcLineKind
 import com.getitdone.app.data.EffortLevel
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
 import com.getitdone.app.data.ItemScope
 import com.getitdone.app.data.ItemSort
+import com.getitdone.app.data.MathEvaluator
 import com.getitdone.app.data.ParkedFilter
 import com.getitdone.app.data.Priority
 import com.getitdone.app.data.ReminderScheduler
@@ -645,6 +649,7 @@ private fun ItemCard(
     loadBitmap: suspend (Attachment) -> Bitmap?,
 ) {
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
 
     Card(
@@ -785,6 +790,43 @@ private fun ItemCard(
                                 .clickable { expanded = !expanded }
                                 .padding(vertical = 2.dp),
                         )
+                    }
+                }
+
+                val calcResults = remember(item.title, item.body) {
+                    val combined = listOf(item.title, item.body)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                    MathEvaluator.evaluateLines(combined).filter { it.kind == CalcLineKind.EVAL }
+                }
+                if (calcResults.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        calcResults.forEach { entry ->
+                            AssistChip(
+                                onClick = { copyCalcResult(context, entry.formatted) },
+                                label = {
+                                    Text(
+                                        text = if (calcResults.size == 1) {
+                                            "= ${entry.formatted}"
+                                        } else {
+                                            "${entry.expression} = ${entry.formatted}"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Ergebnis kopieren",
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 

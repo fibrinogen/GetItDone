@@ -42,8 +42,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
@@ -67,6 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,16 +88,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.getitdone.app.data.Attachment
+import com.getitdone.app.data.CalcLineKind
 import com.getitdone.app.data.Category
 import com.getitdone.app.data.EffortLevel
 import com.getitdone.app.data.Item
 import com.getitdone.app.data.ItemKind
+import com.getitdone.app.data.MathEvaluator
 import com.getitdone.app.data.Priority
 import com.getitdone.app.data.ReminderScheduler
 import com.getitdone.app.data.ShareImportPayload
@@ -172,6 +180,7 @@ fun ItemEditorDialog(
     var dueAt by remember(existing) { mutableStateOf(existing?.dueAt) }
     var assigneeId by remember(existing) { mutableStateOf(existing?.assignee?.id) }
     var showAssigneeMenu by remember { mutableStateOf(false) }
+    var showCalculator by remember { mutableStateOf(false) }
 
     val subtasksList = remember(existing) {
         mutableStateListOf<Subtask>().apply {
@@ -342,16 +351,103 @@ fun ItemEditorDialog(
                     }
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Reintext & URLs (Rechnen mit „=“)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { showCalculator = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Calculate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Rechner")
+                    }
+                }
+
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text("Reintext & URLs (keine Formatierung)") },
+                    label = { Text("Text, URLs oder z. B. 12,50 * 3 =") },
                     minLines = 4,
                     maxLines = 10,
                     modifier = Modifier
                         .fillMaxWidth()
                         .contentReceiver(receiveContentListener),
                 )
+
+                val calcEntries = remember(body) {
+                    MathEvaluator.evaluateLines(body).filter { it.kind == CalcLineKind.EVAL }
+                }
+                if (calcEntries.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Berechnungen",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                if (calcEntries.any { it.needsUpdate }) {
+                                    TextButton(onClick = {
+                                        body = MathEvaluator.applyLineResults(body)
+                                    }) {
+                                        Text("Ergebnisse in Text (=)")
+                                    }
+                                }
+                            }
+                            calcEntries.forEach { entry ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "${entry.expression} =",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = entry.formatted,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    IconButton(
+                                        onClick = { copyCalcResult(context, entry.formatted) },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Ergebnis kopieren",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (kind == ItemKind.TODO) {
                     Text("Status", style = MaterialTheme.typography.labelLarge)
@@ -784,6 +880,17 @@ fun ItemEditorDialog(
                     Text("Abbrechen")
                 }
             },
+        )
+    }
+
+    if (showCalculator) {
+        CalculatorDialog(
+            canInsert = true,
+            onInsert = { snippet ->
+                val base = body.trimEnd()
+                body = if (base.isEmpty()) snippet else "$base\n$snippet"
+            },
+            onDismiss = { showCalculator = false },
         )
     }
 }

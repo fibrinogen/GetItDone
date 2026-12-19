@@ -82,6 +82,77 @@
     return `Foto ${pad(now.getDate())}.${pad(now.getMonth() + 1)}. ${pad(now.getHours())}:${pad(now.getMinutes())}`;
   }
 
+  async function copyText(text) {
+    const value = String(text ?? "");
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {
+      // Fallback below (e.g. HTTP on LAN)
+    }
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
+  function renderEditorCalculations() {
+    const box = el("item-calc-box");
+    const list = el("item-calc-list");
+    const applyBtn = el("item-calc-apply-btn");
+    const math = window.GetItDoneMath;
+    if (!math) {
+      box.classList.add("hidden");
+      return;
+    }
+    const entries = math.evaluateLines(el("item-body").value || "");
+    const evalEntries = entries.filter((e) => e.kind === "eval");
+    list.innerHTML = "";
+    if (evalEntries.length === 0) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    const hasUpdates = evalEntries.some((e) => e.needsUpdate);
+    applyBtn.classList.toggle("hidden", !hasUpdates);
+
+    for (const entry of evalEntries) {
+      const row = document.createElement("div");
+      row.className = "calc-row";
+      const expr = document.createElement("span");
+      expr.className = "calc-expr";
+      expr.textContent = `${entry.expression} =`;
+      const right = document.createElement("div");
+      right.className = "calc-val-wrap";
+      const val = document.createElement("strong");
+      val.textContent = entry.formatted;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-sm";
+      copyBtn.textContent = "Kopieren";
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(entry.formatted);
+        showToast(ok ? `Ergebnis kopiert: ${entry.formatted}` : "Kopieren fehlgeschlagen.");
+      });
+      right.append(val, copyBtn);
+      row.append(expr, right);
+      list.appendChild(row);
+    }
+  }
+
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (state.token) {
@@ -436,6 +507,33 @@
       });
     }
 
+    const math = window.GetItDoneMath;
+    if (math) {
+      const calcText = [item.title, item.body].filter(Boolean).join("\n");
+      const calcResults = math.evaluateLines(calcText).filter((e) => e.kind === "eval");
+      if (calcResults.length > 0) {
+        const calcRow = document.createElement("div");
+        calcRow.className = "calc-badge-row";
+        for (const entry of calcResults) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "badge badge-calc";
+          btn.title = "Ergebnis in Zwischenablage kopieren";
+          btn.textContent =
+            calcResults.length === 1
+              ? `= ${entry.formatted} (Kopieren)`
+              : `${entry.expression} = ${entry.formatted}`;
+          btn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const ok = await copyText(entry.formatted);
+            showToast(ok ? `Ergebnis kopiert: ${entry.formatted}` : "Kopieren fehlgeschlagen.");
+          });
+          calcRow.appendChild(btn);
+        }
+        card.appendChild(calcRow);
+      }
+    }
+
     if (item.kind === "todo" && item.subtasks && item.subtasks.length > 0) {
       const subBox = document.createElement("div");
       subBox.className = "subtasks-box";
@@ -725,6 +823,7 @@
     }
 
     renderModalImages(item ? item.attachments : []);
+    renderEditorCalculations();
     updateKindVisibility();
     el("item-modal").showModal();
   }
@@ -1444,6 +1543,87 @@
     } catch (err) {
       showToast(err.message);
     }
+  });
+
+  el("item-body").addEventListener("input", renderEditorCalculations);
+  el("item-calc-apply-btn").addEventListener("click", () => {
+    if (!window.GetItDoneMath) return;
+    el("item-body").value = window.GetItDoneMath.applyLineResults(el("item-body").value);
+    renderEditorCalculations();
+  });
+
+  function updateQuickCalculator() {
+    const input = el("calc-input").value;
+    const valEl = el("calc-result-value");
+    const errEl = el("calc-error");
+    const copyBtn = el("calc-copy-btn");
+    const insertBtn = el("calc-insert-btn");
+    const canInsert = el("item-modal").open;
+    insertBtn.classList.toggle("hidden", !canInsert);
+    errEl.classList.add("hidden");
+
+    if (!input.trim()) {
+      valEl.textContent = "—";
+      copyBtn.disabled = true;
+      copyBtn.dataset.value = "";
+      return;
+    }
+    try {
+      const res = window.GetItDoneMath.evaluateQuickInput(input);
+      if (!res) {
+        valEl.textContent = "—";
+        copyBtn.disabled = true;
+        copyBtn.dataset.value = "";
+        return;
+      }
+      valEl.textContent = res.formatted;
+      copyBtn.disabled = false;
+      copyBtn.dataset.value = res.formatted;
+    } catch (err) {
+      valEl.textContent = "—";
+      copyBtn.disabled = true;
+      copyBtn.dataset.value = "";
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  }
+
+  function openQuickCalculator() {
+    updateQuickCalculator();
+    el("calc-modal").showModal();
+    el("calc-input").focus();
+  }
+
+  el("open-calc-btn").addEventListener("click", openQuickCalculator);
+  el("item-open-calc-btn").addEventListener("click", openQuickCalculator);
+  el("calc-modal-close").addEventListener("click", () => el("calc-modal").close());
+  el("calc-input").addEventListener("input", updateQuickCalculator);
+  el("calc-clear-btn").addEventListener("click", () => {
+    el("calc-input").value = "";
+    updateQuickCalculator();
+    el("calc-input").focus();
+  });
+  el("calc-copy-btn").addEventListener("click", async () => {
+    const val = el("calc-copy-btn").dataset.value || "";
+    if (!val) return;
+    const ok = await copyText(val);
+    showToast(ok ? `Ergebnis kopiert: ${val}` : "Kopieren fehlgeschlagen.");
+  });
+  el("calc-insert-btn").addEventListener("click", () => {
+    const formatted = el("calc-copy-btn").dataset.value || "";
+    const raw = el("calc-input").value.trim();
+    if (!raw || !formatted) return;
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const snippet =
+      lines.length === 1 && !lines[0].includes("=")
+        ? `${lines[0]} = ${formatted}`
+        : window.GetItDoneMath.applyLineResults(
+            lines.map((l, idx) => (idx === lines.length - 1 && !l.includes("=") ? `${l} =` : l)).join("\n")
+          );
+    const bodyEl = el("item-body");
+    bodyEl.value = bodyEl.value.trimEnd() ? `${bodyEl.value.trimEnd()}\n${snippet}` : snippet;
+    renderEditorCalculations();
+    el("calc-modal").close();
   });
 
   document.addEventListener("click", (e) => {

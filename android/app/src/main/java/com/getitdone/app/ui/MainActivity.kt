@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CloudOff
@@ -145,6 +146,7 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
+    var showCalculatorDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -244,6 +246,9 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                 TopAppBar(
                     title = { Text("GetItDone") },
                     actions = {
+                        IconButton(onClick = { showCalculatorDialog = true }) {
+                            Icon(Icons.Default.Calculate, contentDescription = "Rechner")
+                        }
                         IconButton(onClick = { viewModel.refreshWorkspace() }) {
                             Icon(
                                 imageVector = if (state.isSyncing) Icons.Default.Sync else Icons.Default.Refresh,
@@ -477,6 +482,14 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                 viewModel.updateServerUrl(newUrl)
             },
             onDismiss = { showServerDialog = false },
+        )
+    }
+
+    if (showCalculatorDialog) {
+        CalculatorDialog(
+            canInsert = false,
+            onInsert = {},
+            onDismiss = { showCalculatorDialog = false },
         )
     }
 

@@ -507,6 +507,9 @@
       toggleBtn.addEventListener("click", toggleExpand);
       bodyEl.addEventListener("click", (e) => {
         if (e.target.closest("a") || toggleBtn.classList.contains("hidden")) return;
+        if (!bodyEl.classList.contains("is-collapsed")) return;
+        const sel = window.getSelection ? window.getSelection().toString() : "";
+        if (sel) return;
         toggleExpand();
       });
       card.appendChild(toggleBtn);

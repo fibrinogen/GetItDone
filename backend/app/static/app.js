@@ -401,7 +401,12 @@
     titleWrap.className = "item-title-wrap";
     const titleEl = document.createElement("div");
     titleEl.className = "item-title";
+    titleEl.title = "Zum Bearbeiten klicken";
     appendPlainTextWithLinks(titleEl, item.title);
+    titleEl.addEventListener("click", (e) => {
+      if (e.target.closest("a")) return;
+      openItemModal(item);
+    });
     titleWrap.appendChild(titleEl);
     header.appendChild(titleWrap);
 
@@ -830,6 +835,8 @@
       sharePicker.appendChild(lbl);
     }
 
+    el("item-calc-help").classList.add("hidden");
+    el("item-calc-help-btn").setAttribute("aria-expanded", "false");
     renderModalImages(item ? item.attachments : []);
     renderEditorCalculations();
     updateKindVisibility();
@@ -1559,85 +1566,26 @@
     el("item-body").value = window.GetItDoneMath.applyLineResults(el("item-body").value);
     renderEditorCalculations();
   });
-
-  function updateQuickCalculator() {
-    const input = el("calc-input").value;
-    const valEl = el("calc-result-value");
-    const errEl = el("calc-error");
-    const copyBtn = el("calc-copy-btn");
-    const insertBtn = el("calc-insert-btn");
-    const canInsert = el("item-modal").open;
-    insertBtn.classList.toggle("hidden", !canInsert);
-    errEl.classList.add("hidden");
-
-    if (!input.trim()) {
-      valEl.textContent = "—";
-      copyBtn.disabled = true;
-      copyBtn.dataset.value = "";
-      return;
-    }
-    try {
-      const res = window.GetItDoneMath.evaluateQuickInput(input);
-      if (!res) {
-        valEl.textContent = "—";
-        copyBtn.disabled = true;
-        copyBtn.dataset.value = "";
-        return;
-      }
-      valEl.textContent = res.formatted;
-      copyBtn.disabled = false;
-      copyBtn.dataset.value = res.formatted;
-    } catch (err) {
-      valEl.textContent = "—";
-      copyBtn.disabled = true;
-      copyBtn.dataset.value = "";
-      errEl.textContent = err.message;
-      errEl.classList.remove("hidden");
-    }
-  }
-
-  function openQuickCalculator() {
-    updateQuickCalculator();
-    el("calc-modal").showModal();
-    el("calc-input").focus();
-  }
-
-  el("open-calc-btn").addEventListener("click", openQuickCalculator);
-  el("item-open-calc-btn").addEventListener("click", openQuickCalculator);
-  el("calc-modal-close").addEventListener("click", () => el("calc-modal").close());
-  el("calc-input").addEventListener("input", updateQuickCalculator);
-  el("calc-clear-btn").addEventListener("click", () => {
-    el("calc-input").value = "";
-    updateQuickCalculator();
-    el("calc-input").focus();
-  });
-  el("calc-copy-btn").addEventListener("click", async () => {
-    const val = el("calc-copy-btn").dataset.value || "";
-    if (!val) return;
-    const ok = await copyText(val);
-    showToast(ok ? `Ergebnis kopiert: ${val}` : "Kopieren fehlgeschlagen.");
-  });
-  el("calc-insert-btn").addEventListener("click", () => {
-    const formatted = el("calc-copy-btn").dataset.value || "";
-    const raw = el("calc-input").value.trim();
-    if (!raw || !formatted) return;
-    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const snippet =
-      lines.length === 1 && !lines[0].includes("=")
-        ? `${lines[0]} = ${formatted}`
-        : window.GetItDoneMath.applyLineResults(
-            lines.map((l, idx) => (idx === lines.length - 1 && !l.includes("=") ? `${l} =` : l)).join("\n")
-          );
-    const bodyEl = el("item-body");
-    bodyEl.value = bodyEl.value.trimEnd() ? `${bodyEl.value.trimEnd()}\n${snippet}` : snippet;
-    renderEditorCalculations();
-    el("calc-modal").close();
+  el("item-calc-help-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const box = el("item-calc-help");
+    const isHidden = box.classList.toggle("hidden");
+    el("item-calc-help-btn").setAttribute("aria-expanded", String(!isHidden));
   });
 
   document.addEventListener("click", (e) => {
     document.querySelectorAll("details.card-menu[open]").forEach((d) => {
       if (!d.contains(e.target)) d.open = false;
     });
+    const helpBox = el("item-calc-help");
+    if (
+      !helpBox.classList.contains("hidden") &&
+      !helpBox.contains(e.target) &&
+      e.target !== el("item-calc-help-btn")
+    ) {
+      helpBox.classList.add("hidden");
+      el("item-calc-help-btn").setAttribute("aria-expanded", "false");
+    }
   });
 
   applyTheme();

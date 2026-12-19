@@ -142,7 +142,8 @@ body {
   font-size: 0.9rem;
 }
 
-.field > span {
+.field > span,
+.field > .field-label {
   font-weight: 600;
   color: var(--muted);
 }
@@ -286,6 +287,11 @@ textarea {
   font-size: 1.05rem;
   font-weight: 700;
   word-break: break-word;
+  cursor: pointer;
+}
+
+.item-title:hover {
+  color: var(--primary);
 }
 
 .item-card.is-done .item-title {
@@ -817,16 +823,70 @@ textarea {
   border-color: var(--primary);
 }
 
-.calc-quick-result {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+.help-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
   border: 1px solid var(--border);
-  border-radius: 8px;
   background: var(--surface-subtle);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
-.calc-quick-result strong {
-  font-size: 1.2rem;
+.help-icon-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.textarea-wrap {
+  position: relative;
+}
+
+.textarea-wrap textarea {
+  padding-right: 38px;
+}
+
+.textarea-help-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.calc-help-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--surface-subtle);
+  font-size: 0.82rem;
+  color: var(--text-body);
+}
+
+.calc-help-popover {
+  position: absolute;
+  top: 38px;
+  right: 8px;
+  z-index: 25;
+  max-width: min(360px, calc(100% - 16px));
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+.calc-help-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.calc-help-box code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
 }

@@ -1,6 +1,10 @@
 package com.getitdone.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1020,4 +1024,11 @@ fun ImagePreviewDialog(
             }
         }
     }
+}
+
+internal fun copyCalcResult(context: Context, formatted: String) {
+    if (formatted.isBlank()) return
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(ClipData.newPlainText("GetItDone Ergebnis", formatted))
+    Toast.makeText(context, "Ergebnis kopiert: $formatted", Toast.LENGTH_SHORT).show()
 }

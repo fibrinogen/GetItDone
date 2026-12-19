@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=20261219c" />
   <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png?v=20261219c" />
   <link rel="apple-touch-icon" href="/static/favicon.png?v=20261219c" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261219c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261219e" />
 </head>
 <body>
   <div id="app">
@@ -46,7 +46,6 @@
             <button type="button" class="tab-btn" data-tab="account">Passwort</button>
           </nav>
           <div class="badges-row">
-            <button type="button" id="open-calc-btn" class="btn btn-ghost btn-sm" title="Rechner öffnen">Rechner</button>
             <button type="button" id="theme-toggle-btn" class="btn btn-ghost btn-sm" title="Farbschema umschalten">Dunkel</button>
             <button type="button" id="logout-btn" class="btn btn-ghost">Abmelden</button>
           </div>
@@ -234,11 +233,28 @@
         </label>
 
         <div class="field">
-          <div class="modal-header">
-            <span>Reintext &amp; URLs (keine Formatierung, Rechnen mit „=“)</span>
-            <button type="button" id="item-open-calc-btn" class="btn btn-sm">Rechner</button>
+          <label for="item-body" class="field-label">Reintext &amp; URLs (Rechnen mit „=“)</label>
+          <div class="textarea-wrap">
+            <textarea id="item-body" rows="5" placeholder="Text, https://... oder z. B. Miete: 850 ="></textarea>
+            <button
+              type="button"
+              id="item-calc-help-btn"
+              class="help-icon-btn textarea-help-btn"
+              title="Rechen-Syntax anzeigen"
+              aria-label="Rechen-Syntax anzeigen"
+              aria-expanded="false"
+            >?</button>
+            <div id="item-calc-help" class="calc-help-box calc-help-popover hidden">
+              <strong>Rechen-Syntax (mit <code>=</code> am Zeilenende)</strong>
+              <ul>
+                <li><code>12,50 * 3 + 4,90 =</code> – Grundrechenarten, Klammern, <code>^</code>, <code>%</code> (<code>200 * 15% =</code>)</li>
+                <li><code>Miete: 850 =</code> / <code>Einkauf: 3 * 12,50 =</code> – Bezeichnung vor <code>:</code></li>
+                <li><code>summe =</code> oder <code>total =</code> – summiert alle berechneten <code>=</code>-Zeilen darüber</li>
+                <li><code>mwst = 19%</code> – Hilfsvariable (fließt nicht in <code>summe</code> ein)</li>
+                <li>Funktionen: <code>sum(a; b)</code>, <code>avg(...)</code>, <code>min(...)</code>, <code>max(...)</code>, <code>round(x; 2)</code>, <code>sqrt(x)</code>, <code>pi</code></li>
+              </ul>
+            </div>
           </div>
-          <textarea id="item-body" rows="5" placeholder="Text, https://... oder z. B. Miete: 850 ="></textarea>
         </div>
 
         <div id="item-calc-box" class="calc-results-box hidden">
@@ -362,38 +378,9 @@
         <img id="image-modal-img" alt="Vorschau" />
       </div>
     </dialog>
-    <!-- Quick Calculator Modal -->
-    <dialog id="calc-modal" class="modal">
-      <div class="modal-card stack">
-        <div class="modal-header">
-          <h2>Rechner</h2>
-          <button type="button" id="calc-modal-close" class="btn btn-ghost">Schließen</button>
-        </div>
-        <p class="muted">
-          Ausdrücke oder mehrere Zeilen (z.&nbsp;B. <code>2 + 3 * 4</code>, <code>12,50 * 1,19</code>,
-          <code>preis = 45</code>, <code>preis * 2</code>, <code>total</code>, <code>sqrt(16)</code>, <code>200 * 15%</code>).
-        </p>
-        <label class="field">
-          <span>Ausdruck / Rechenblock</span>
-          <textarea id="calc-input" rows="4" placeholder="z. B. 12,50 * 3 + 4,90"></textarea>
-        </label>
-        <div class="calc-quick-result">
-          <span class="muted">Ergebnis:</span>
-          <strong id="calc-result-value">—</strong>
-          <div class="spacer"></div>
-          <button type="button" id="calc-copy-btn" class="btn btn-sm" disabled>Kopieren</button>
-        </div>
-        <div id="calc-error" class="error-box hidden"></div>
-        <div class="modal-actions">
-          <button type="button" id="calc-clear-btn" class="btn btn-ghost">Leeren</button>
-          <div class="spacer"></div>
-          <button type="button" id="calc-insert-btn" class="btn btn-primary hidden">In Text einfügen</button>
-        </div>
-      </div>
-    </dialog>
   </div>
 
   <script src="/static/calc.js?v=20261219b"></script>
-  <script src="/static/app.js?v=20261219c"></script>
+  <script src="/static/app.js?v=20261219e"></script>
 </body>
 </html>

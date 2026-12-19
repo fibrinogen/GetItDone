@@ -41,8 +41,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -180,7 +180,7 @@ fun ItemEditorDialog(
     var dueAt by remember(existing) { mutableStateOf(existing?.dueAt) }
     var assigneeId by remember(existing) { mutableStateOf(existing?.assignee?.id) }
     var showAssigneeMenu by remember { mutableStateOf(false) }
-    var showCalculator by remember { mutableStateOf(false) }
+    var showCalcHelp by remember(existing) { mutableStateOf(false) }
 
     val subtasksList = remember(existing) {
         mutableStateListOf<Subtask>().apply {
@@ -351,37 +351,57 @@ fun ItemEditorDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Reintext & URLs (Rechnen mit „=“)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { showCalculator = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Calculate,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Rechner")
-                    }
-                }
-
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text("Text, URLs oder z. B. Miete: 850 =") },
+                    label = { Text("Reintext & URLs (Rechnen mit „=“)") },
+                    placeholder = { Text("Text, URLs oder z. B. Miete: 850 =") },
+                    trailingIcon = {
+                        IconButton(onClick = { showCalcHelp = !showCalcHelp }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                contentDescription = "Rechen-Syntax anzeigen",
+                                tint = if (showCalcHelp) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    },
                     minLines = 4,
                     maxLines = 10,
                     modifier = Modifier
                         .fillMaxWidth()
                         .contentReceiver(receiveContentListener),
                 )
+
+                if (showCalcHelp) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "Rechen-Syntax (mit = am Zeilenende)",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = "• 12,50 * 3 + 4,90 =   (+, -, *, /, ^, %, Klammern)\n" +
+                                    "• Miete: 850 =   (Bezeichnung vor :)\n" +
+                                    "• summe = oder total =   (summiert = Zeilen darüber)\n" +
+                                    "• mwst = 19%   (Hilfsvariable, zählt nicht zu summe)\n" +
+                                    "• Funktionen: sum(a; b), avg, min, max, round, sqrt, pi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
 
                 val calcEntries = remember(body) {
                     MathEvaluator.evaluateLines(body).filter { it.kind == CalcLineKind.EVAL }
@@ -880,17 +900,6 @@ fun ItemEditorDialog(
                     Text("Abbrechen")
                 }
             },
-        )
-    }
-
-    if (showCalculator) {
-        CalculatorDialog(
-            canInsert = true,
-            onInsert = { snippet ->
-                val base = body.trimEnd()
-                body = if (base.isEmpty()) snippet else "$base\n$snippet"
-            },
-            onDismiss = { showCalculator = false },
         )
     }
 }

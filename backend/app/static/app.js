@@ -473,6 +473,14 @@
     }
 
     menu.append(summary, panel);
+    menu.addEventListener("toggle", () => {
+      if (menu.open) {
+        document.querySelectorAll("details.card-menu[open]").forEach((other) => {
+          if (other !== menu) other.open = false;
+        });
+      }
+      card.classList.toggle("is-menu-open", menu.open);
+    });
     header.appendChild(menu);
     card.appendChild(header);
 

@@ -241,6 +241,7 @@ textarea {
 }
 
 .item-card {
+  position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 4px solid var(--medium);
@@ -251,6 +252,11 @@ textarea {
   gap: 8px;
 }
 
+.item-card.is-menu-open,
+.item-card:has(.card-menu[open]) {
+  z-index: 19;
+}
+
 .item-card.prio-urgent { border-left-color: var(--urgent); }
 .item-card.prio-high { border-left-color: var(--high); }
 .item-card.prio-medium { border-left-color: var(--medium); }
@@ -258,6 +264,11 @@ textarea {
 
 .item-card.is-done {
   opacity: 0.72;
+}
+
+.item-card.is-done.is-menu-open,
+.item-card.is-done:has(.card-menu[open]) {
+  opacity: 1;
 }
 
 .item-header {

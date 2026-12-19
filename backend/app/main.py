@@ -91,6 +91,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 headers={"Cache-Control": "no-cache"},
             )
 
+        @application.get("/favicon.ico", include_in_schema=False)
+        def serve_favicon() -> FileResponse:
+            return FileResponse(
+                STATIC_DIR / "favicon.png",
+                media_type="image/png",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+
     return application
 
 

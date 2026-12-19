@@ -227,6 +227,18 @@
     return useComma ? str.replace(".", ",") : str;
   }
 
+  function extractExpression(text) {
+    const colonIdx = text.lastIndexOf(":");
+    if (colonIdx === -1) return text;
+    const prev = colonIdx > 0 ? text[colonIdx - 1] : "";
+    const next = colonIdx + 1 < text.length ? text[colonIdx + 1] : "";
+    // Do not split time/ratio tokens like 14:30; allow `Miete: 850`, `Miete:850`, `Pos 1: 50`.
+    if (/[0-9]/.test(prev) && /[0-9]/.test(next)) {
+      return text;
+    }
+    return text.slice(colonIdx + 1).trim();
+  }
+
   function evaluateLines(text) {
     if (!text) return [];
     const lines = text.split(/\r?\n/);
@@ -276,14 +288,17 @@
         return;
       }
 
-      // Case 2: calculation `expression =` or `expression = previousNumber`
+      // Case 2: calculation `expression =`, `Bezeichnung: expression =` or `... = previousNumber`
       if (rightRaw.length === 0 || NUMBER_ONLY_RE.test(rightRaw)) {
+        const exprCandidate = extractExpression(leftRaw);
+        if (!exprCandidate) return;
+        const exprLower = exprCandidate.toLowerCase();
         try {
           const scope = { total, summe: total, ans, ...vars };
-          const val = evaluateExpression(leftRaw, scope);
+          const val = evaluateExpression(exprCandidate, scope);
           const formatted = formatNumber(val, useComma);
           ans = val;
-          if (leftLower !== "total" && leftLower !== "summe" && leftLower !== "ans") {
+          if (exprLower !== "total" && exprLower !== "summe" && exprLower !== "ans") {
             total += val;
           }
           results.push({
@@ -343,16 +358,19 @@
           ans = val;
           lastVal = val;
         } else {
-          const val = evaluateExpression(leftRaw, { total, summe: total, ans, ...vars });
+          const exprCandidate = extractExpression(leftRaw);
+          const exprLower = exprCandidate.toLowerCase();
+          const val = evaluateExpression(exprCandidate, { total, summe: total, ans, ...vars });
           ans = val;
-          if (leftLower !== "total" && leftLower !== "summe" && leftLower !== "ans") {
+          if (exprLower !== "total" && exprLower !== "summe" && exprLower !== "ans") {
             total += val;
           }
           lastVal = val;
         }
       } else {
-        const lower = line.toLowerCase();
-        const val = evaluateExpression(line, { total, summe: total, ans, ...vars });
+        const exprCandidate = extractExpression(line);
+        const lower = exprCandidate.toLowerCase();
+        const val = evaluateExpression(exprCandidate, { total, summe: total, ans, ...vars });
         ans = val;
         if (lower !== "total" && lower !== "summe" && lower !== "ans") {
           total += val;

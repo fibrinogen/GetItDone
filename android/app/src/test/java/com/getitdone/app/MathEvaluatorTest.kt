@@ -62,4 +62,30 @@ class MathEvaluatorTest {
         assertEquals("90", MathEvaluator.evaluateQuickInput("preis = 45\npreis * 2")?.formatted)
         assertEquals("40", MathEvaluator.evaluateQuickInput("10 + 5\n20 + 5\ntotal")?.formatted)
     }
+
+    @Test
+    fun `labeled lines work with helper variables and summe`() {
+        val text = """
+            mwst = 19%
+            Miete: 850 =
+            Strom: 75,50 =
+            Einkauf (3x): 3 * 12,50 =
+            Termin 14:30 =
+            Steuer: 100 * mwst =
+            Summe: summe =
+        """.trimIndent()
+
+        val results = MathEvaluator.evaluateLines(text)
+        assertEquals(6, results.size)
+        assertEquals("Miete: 850", results[1].expression)
+        assertEquals("850", results[1].formatted)
+        assertEquals("37,5", results[3].formatted)
+        assertEquals("19", results[4].formatted)
+        assertEquals("Summe: summe", results[5].expression)
+        assertEquals("982", results[5].formatted)
+
+        val applied = MathEvaluator.applyLineResults("Miete: 850 =\nEinkauf: 3 * 12,50 =\nsumme =")
+        assertEquals("Miete: 850 = 850\nEinkauf: 3 * 12,50 = 37,5\nsumme = 887,5", applied)
+        assertEquals("37,5", MathEvaluator.evaluateQuickInput("Einkauf: 3 * 12,50")?.formatted)
+    }
 }

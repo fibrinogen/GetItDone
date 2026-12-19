@@ -375,7 +375,7 @@ fun ItemEditorDialog(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text("Text, URLs oder z. B. 12,50 * 3 =") },
+                    label = { Text("Text, URLs oder z. B. Miete: 850 =") },
                     minLines = 4,
                     maxLines = 10,
                     modifier = Modifier

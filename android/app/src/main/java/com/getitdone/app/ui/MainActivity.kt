@@ -366,7 +366,6 @@ fun GetItDoneRoot(viewModel: AppViewModel) {
                     onToggleSubtask = viewModel::toggleSubtask,
                     onToggleSingleFocus = viewModel::toggleSingleFocusMode,
                     onToggleTodayFilters = viewModel::toggleTodayFiltersVisible,
-                    onQuickCapture = { text -> viewModel.quickCapture(text) },
                     onDeleteItem = { item -> viewModel.deleteItem(item) {} },
                     onOpenItem = {
                         editingItem = it

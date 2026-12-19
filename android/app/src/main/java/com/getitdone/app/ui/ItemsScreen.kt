@@ -26,10 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FilterList
@@ -70,7 +67,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,14 +106,12 @@ fun ItemsScreen(
     onToggleSubtask: (Item, Int) -> Unit,
     onToggleSingleFocus: () -> Unit,
     onToggleTodayFilters: () -> Unit,
-    onQuickCapture: (String) -> Unit,
     onDeleteItem: (Item) -> Unit,
     onOpenItem: (Item) -> Unit,
     loadBitmap: suspend (Attachment) -> Bitmap?,
 ) {
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
     var itemToDelete by remember { mutableStateOf<Item?>(null) }
-    var quickText by remember { mutableStateOf("") }
     var showCategoryMenu by remember { mutableStateOf(false) }
     var showPriorityMenu by remember { mutableStateOf(false) }
     var showStatusMenu by remember { mutableStateOf(false) }
@@ -150,41 +144,6 @@ fun ItemsScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val quickHint = when (state.activeTab) {
-                    AppTab.NOTES -> "Schnell-Notiz festhalten..."
-                    AppTab.TODAY -> "Schnell-Todo für Heute..."
-                    else -> "Brain Dump: Todo sofort festhalten..."
-                }
-                OutlinedTextField(
-                    value = quickText,
-                    onValueChange = { quickText = it },
-                    placeholder = { Text(quickHint) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        if (quickText.isNotBlank()) {
-                            onQuickCapture(quickText)
-                            quickText = ""
-                        }
-                    }),
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    enabled = quickText.isNotBlank(),
-                    onClick = {
-                        onQuickCapture(quickText)
-                        quickText = ""
-                    },
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Sofort speichern")
-                }
-            }
-
             if (isToday) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -551,7 +510,7 @@ fun ItemsScreen(
             ) {
                 Text(
                     text = if (isToday) {
-                        "Für heute ist noch nichts ausgewählt. Nutze Brain Dump oben oder plane Todos über das ⋮-Menü ein."
+                        "Für heute ist noch nichts ausgewählt. Nutze + unten oder plane Todos über das ⋮-Menü ein."
                     } else {
                         "Keine Einträge gefunden."
                     },
